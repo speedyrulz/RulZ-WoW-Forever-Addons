@@ -9,6 +9,8 @@
       "Allows for rested XP and pauses while you're AFK",
       "Same-level kills and quests left to level, counted separately",
       "Hunters also get a pet XP bar and the time to the pet's next level",
+      "Estimated play time to the level cap, and your pace against your last finished levels",
+      "XP per hour split into kills, quests and exploration (/rulz sources)",
       "Level-up summaries and a history of every level",
       "Compact bar mode, lock, size slider and an in-game settings page"
     ]

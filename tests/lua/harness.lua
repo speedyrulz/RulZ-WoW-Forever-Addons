@@ -45,8 +45,11 @@ function H.finish()
 end
 
 -- A frame that accepts every call and remembers its scripts and events.
-local function NewFrame()
+-- With `deep`, any other method returns another such frame (as CreateFontString does in the
+-- game), and SetText is remembered, so the UI files can run.
+local function NewFrame(deep, registry)
     local frame = { scripts = {}, events = {} }
+    if registry then registry[#registry + 1] = frame end
     return setmetatable(frame, {
         __index = function(self, key)
             if key == "SetScript" then
@@ -55,6 +58,24 @@ local function NewFrame()
                 return function(_, event) self.events[event] = true end
             elseif key == "NumLines" then
                 return function() return 0 end
+            elseif deep and key == "SetShown" then
+                return function(_, shown) self.shown = shown and true or false end
+            elseif deep and key == "Show" then
+                return function() self.shown = true end
+            elseif deep and key == "Hide" then
+                return function() self.shown = false end
+            elseif deep and key == "IsShown" then
+                return function() return self.shown == true end
+            elseif deep and key == "SetText" then
+                return function(_, text) self.text = text end
+            elseif deep and key == "GetText" then
+                return function() return self.text end
+            elseif deep and (key:find("^Is") or key:find("^Get%a*Num")) then
+                return function() return false end
+            elseif deep and (key:find("Level$") or key:find("Scale$") or key == "GetWidth" or key == "GetHeight") then
+                return function() return 1 end
+            elseif deep then
+                return function() return NewFrame(true, registry) end
             elseif key == "UnregisterEvent" then
                 return function(_, event) self.events[event] = nil end
             end
@@ -65,15 +86,16 @@ end
 
 -- Loads addon files into one shared environment, the way the game gives every
 -- file of an addon the same name and namespace table.
-function H.NewAddon(folder, files, extra)
+function H.NewAddon(folder, files, extra, deep)
     local env
     env = {
         time = os.time, date = os.date, print = function() end,
         CreateFrame = function()
-            local frame = NewFrame()
+            local frame = NewFrame(deep, env.allFrames)
             env.frames[#env.frames + 1] = frame
             return frame
         end,
+        allFrames = {}, -- with `deep`, also every frame and font string made through one
         frames = {},
     }
     for k, v in pairs(_G) do
