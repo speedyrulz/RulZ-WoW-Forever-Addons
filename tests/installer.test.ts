@@ -83,6 +83,13 @@ describe('versions', () => {
     expect(compareVersions('2.0.0', '1.9.9')).toBeGreaterThan(0)
   })
 
+  it('reads the digits of parts with a suffix', () => {
+    expect(compareVersions('1.2.0-beta', '1.3.0')).toBeLessThan(0)
+    expect(compareVersions('1.3.0-beta', '1.2.0')).toBeGreaterThan(0)
+    expect(compareVersions('x', '0')).toBe(0)
+    expect(addonStatus('1.3.0', '1.2.0-beta')).toBe('update-available')
+  })
+
   it('names the status', () => {
     expect(addonStatus('1.0.0', null)).toBe('not-installed')
     expect(addonStatus('1.0.0', '0.9.0')).toBe('update-available')
@@ -134,10 +141,19 @@ describe('installing', () => {
   })
 
   it('moves the addon to the trash on uninstall', async () => {
+    await installAddon(paths, forever, ID)
     let trashed = ''
     await uninstallAddon(paths, forever, ID, async (path) => {
       trashed = path
     })
     expect(trashed).toBe(installed())
+  })
+
+  it('does nothing when uninstalling an addon that is not installed', async () => {
+    let called = false
+    await uninstallAddon(paths, forever, ID, async () => {
+      called = true
+    })
+    expect(called).toBe(false)
   })
 })

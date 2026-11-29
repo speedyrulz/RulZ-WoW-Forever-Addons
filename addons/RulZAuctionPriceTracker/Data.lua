@@ -12,6 +12,7 @@ local MARKET_FRACTION = 0.25     -- day market = price at this share of the quan
 local DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
 local MAX_DIGITS = 10
 local LOAD_REQUEST_GAP = 10      -- seconds before the same item data is asked for again
+local STALE_DAYS = 60            -- an item not seen for this long is forgotten
 local CLASS_WEAPON, CLASS_ARMOR = 2, 4
 
 local IsSecret = ns.IsSecret
@@ -431,6 +432,40 @@ function ns.RecordLow(key, low, qty)
     qty = Num(qty) or 0
     if qty < 0 then qty = 0 end
     return Store(key, low, qty, nil)
+end
+
+-- Purging --------------------------------------------------------------------
+
+-- Forgets items whose price was last seen more than STALE_DAYS ago, and the
+-- names that no realm uses any more. Returns how many items went.
+function ns.PurgeStale()
+    local root = ns.root
+    if not root then return 0 end
+    local oldest = ns.Now() - STALE_DAYS * DAY_SECONDS
+    local removed = 0
+    for _, data in pairs(root.realms) do
+        if type(data) == "table" and type(data.items) == "table" then
+            for key, record in pairs(data.items) do
+                local _, seen = ParseHeader(record)
+                if seen and seen < oldest then
+                    data.items[key] = nil
+                    removed = removed + 1
+                end
+            end
+        end
+    end
+    if removed == 0 then return 0 end
+    countFor, countValue = nil, nil
+    local used = {}
+    for _, data in pairs(root.realms) do
+        if type(data) == "table" and type(data.items) == "table" then
+            for key in pairs(data.items) do used[key] = true end
+        end
+    end
+    for key in pairs(root.names) do
+        if not used[key] then root.names[key] = nil end
+    end
+    return removed
 end
 
 -- Reading --------------------------------------------------------------------

@@ -152,7 +152,8 @@ end
 function ns.GetScanStatus()
     local state = scan.state
     local cooldown = 0
-    local progress, text = 0, ""
+    local progress = 0
+    local text
     if state == STATE_IDLE then
         cooldown = CooldownLeft()
         if not ns.IsAuctionOpen() then

@@ -8,6 +8,7 @@ local PLAYED_REQUEST_DELAY = 3
 local PLAYED_REPLY_TIMEOUT = 10
 local LEVEL_UP_XP_WAIT = 1     -- seconds to wait for the XP update after a level-up
 local COMPLETE_LEVEL_SHARE = 0.98 -- below this, a level wasn't fully tracked
+local MAX_TICK_SECONDS = 5    -- longer gaps (loading screens, hitches) aren't time spent earning XP
 
 -- A typical same-level quest's XP at levels 1 to 59, from Wowhead's WoW Forever
 -- experience calculator.
@@ -429,10 +430,11 @@ engine:SetScript("OnUpdate", function(_, elapsed)
     if not ready then return end
     tickElapsed = tickElapsed + elapsed
     if tickElapsed >= 1 then
+        local seconds = math.min(tickElapsed, MAX_TICK_SECONDS)
         if not IsAtMaxLevel() and not IsAFK() then
-            ns.AddTrackerSeconds(db, tickElapsed)
+            ns.AddTrackerSeconds(db, seconds)
         end
-        ns.UpdatePet(tickElapsed)
+        ns.UpdatePet(seconds)
         tickElapsed = 0
         ns.Refresh()
     end

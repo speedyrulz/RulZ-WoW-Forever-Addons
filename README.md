@@ -49,6 +49,8 @@ run.bat
 | `run.bat dev` | Start with hot reload |
 | `npm test` | Run the tests |
 | `npm run typecheck` | Check the types |
+| `luacheck addons` | Lint the addons' Lua (needs [luacheck](https://github.com/lunarmodules/luacheck)) |
+| `lua5.1 tests/lua/run.lua` | Run the addon tests (needs Lua 5.1; run from the repository root) |
 | `npm run build:win` | Build the installer `.exe` into `dist` |
 
 ## Adding an addon

@@ -16,6 +16,8 @@ if (!app.requestSingleInstanceLock()) app.quit()
 
 let mainWindow: BrowserWindow | null = null
 let wowState: WowState = { dir: null, found: [] }
+// The first scan runs while the window opens; the UI waits on it through wow:state.
+let initialScan: Promise<WowState> = Promise.resolve(wowState)
 
 function settingsFile(): string {
   return join(app.getPath('userData'), 'settings.json')
@@ -60,7 +62,10 @@ function requireWowDir(): string {
 function registerHandlers(paths: AddonPaths): void {
   const addons = () => listAddons(paths, wowState.dir)
 
-  ipcMain.handle('wow:state', () => wowState)
+  ipcMain.handle('wow:state', async () => {
+    await initialScan
+    return wowState
+  })
   ipcMain.handle('wow:scan', refreshWowState)
   ipcMain.handle('wow:select', (_event, dir: string) => selectFolder(dir))
   ipcMain.handle('wow:choose', async (): Promise<ChooseResult> => {
@@ -124,7 +129,7 @@ async function main(): Promise<void> {
 
   const resources = app.isPackaged ? process.resourcesPath : app.getAppPath()
   registerHandlers({ addonsDir: join(resources, 'addons'), catalogDir: join(resources, 'catalog') })
-  await refreshWowState()
+  initialScan = refreshWowState()
   mainWindow = createWindow()
 
   app.on('second-instance', () => {
