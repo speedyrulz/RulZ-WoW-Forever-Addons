@@ -8,6 +8,7 @@ local PLAYED_REQUEST_DELAY = 3
 local PLAYED_REPLY_TIMEOUT = 10
 local LEVEL_UP_XP_WAIT = 1     -- seconds to wait for the XP update after a level-up
 local COMPLETE_LEVEL_SHARE = 0.98 -- below this, a level wasn't fully tracked
+local MAX_SKIPPED_LEVELS = 10 -- more than this in one jump means the level data is off
 local MAX_TICK_SECONDS = 5    -- longer gaps (loading screens, hitches) aren't time spent earning XP
 
 -- A typical same-level quest's XP at levels 1 to 59, from Wowhead's WoW Forever
@@ -77,6 +78,7 @@ local function InitDB()
     db.restedSample = db.restedSample or { base = 0, bonus = 0 }
     db.history = db.history or {}
     db.pets = db.pets or {}
+    db.levelMax = db.levelMax or {} -- XP needed per level, learned as each level is seen
     FixDoubledBonus()
     ns.db = db
 end
@@ -161,10 +163,20 @@ function ns.AddTrackerSeconds(tracker, amount)
     end)
 end
 
+-- The game only reports the XP needed for the current level, so each one is
+-- remembered when seen, for levels a big reward later skips over.
+local function LearnLevelMax(max)
+    local level = UnitLevel("player")
+    if type(level) == "number" and not IsSecret(level) and max > 0 then
+        db.levelMax[level] = max
+    end
+end
+
 local function SyncBaseline()
     local cur, max = ReadXP()
     if cur then
         db.lastXP, db.lastMax = cur, max
+        LearnLevelMax(max)
     end
     db.lastRested = ReadRested()
 end
@@ -252,6 +264,16 @@ local function OnEnteringWorld(isLogin, isReload)
     ns.Refresh()
 end
 
+-- XP needed to clear `level` when a reward jumped over it: the value seen
+-- earlier if there is one, else a steady growth between the requirements of the
+-- levels before and after the jump.
+local function SkippedLevelMax(level, fromLevel, fromMax, toLevel, toMax)
+    local known = db.levelMax[level]
+    if known then return known end
+    local share = (level - fromLevel) / (toLevel - fromLevel)
+    return math.floor(fromMax * (toMax / fromMax) ^ share)
+end
+
 local function FinishLevel(counter, required, overflow)
     local xp = counter.xp - overflow
     local entry = {
@@ -279,15 +301,40 @@ local function OnXPUpdate()
     local gained = wrapped and (required - db.lastXP + cur) or (cur - db.lastXP)
     db.lastXP, db.lastMax = cur, max
 
+    -- A reward can pass several levels at once. The levels in between were
+    -- never seen, so their XP is added to the gain and they are logged as
+    -- partly tracked.
+    local finished = db.currentLevel
+    local newLevel, skipped = nil, {}
+    if wrapped then
+        local playerLevel = UnitLevel("player")
+        if IsSecret(playerLevel) or type(playerLevel) ~= "number" then playerLevel = 0 end
+        newLevel = math.max(pendingLevel or 0, playerLevel, (finished.level or 0) + 1)
+        local fromLevel = finished.level
+        if not fromLevel or newLevel - fromLevel > MAX_SKIPPED_LEVELS + 1 then fromLevel = newLevel - 1 end
+        for level = fromLevel + 1, newLevel - 1 do
+            local needed = SkippedLevelMax(level, fromLevel, required, newLevel, max)
+            skipped[#skipped + 1] = { level = level, xp = needed }
+            gained = gained + needed
+        end
+    end
+    LearnLevelMax(max)
+
     local bonus = TakeRestedBonus(gained)
     if gained > 0 then
         ns.AddTrackerXP(db, gained, bonus)
     end
     if wrapped then
-        local finished = db.currentLevel
-        FinishLevel(finished, required, cur)
+        local skippedXP = 0
+        for _, entry in ipairs(skipped) do skippedXP = skippedXP + entry.xp end
+        FinishLevel(finished, required, cur + skippedXP)
+        for _, entry in ipairs(skipped) do
+            local logged = { level = entry.level, seconds = 0, xp = entry.xp, partial = true, finishedAt = time() }
+            db.history[#db.history + 1] = logged
+            ns.AnnounceLevel(logged)
+        end
         db.currentLevel = NewCounter()
-        db.currentLevel.level = pendingLevel or (finished.level + 1)
+        db.currentLevel.level = newLevel
         db.currentLevel.xp = cur
         pendingLevel = nil
     end

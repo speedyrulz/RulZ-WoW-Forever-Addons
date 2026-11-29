@@ -100,6 +100,48 @@ describe("levelling up", function()
     end)
 end)
 
+describe("a reward that passes several levels", function()
+    it("estimates the skipped level and logs it as partly tracked", function()
+        local ns, state, fire, tick, history = Start(10, 900, 1000)
+        for _ = 1, 60 do tick(1) end
+        state.level, state.xp, state.max = 12, 50, 1300
+        fire("PLAYER_LEVEL_UP", 12)
+        fire("PLAYER_XP_UPDATE", "player")
+        local skipped = math.floor(1000 * (1300 / 1000) ^ 0.5) -- level 11, never seen
+        eq(#history, 2)
+        eq(history[1].level, 10)
+        eq(history[1].xp, 100, "only the XP earned while tracking, not the skipped level's")
+        eq(history[2].level, 11)
+        eq(history[2].partial, true)
+        eq(history[2].xp, skipped)
+        eq(ns.db.currentLevel.level, 12)
+        eq(ns.db.currentLevel.xp, 50)
+        eq((ns.GetStats("session")), 100 + skipped + 50)
+    end)
+    it("uses the XP needed for a level when it was seen before", function()
+        local ns, state, fire, _, history = Start(10, 900, 1000)
+        ns.db.levelMax[11] = 1100
+        state.level, state.xp, state.max = 12, 50, 1300
+        fire("PLAYER_XP_UPDATE", "player")
+        eq(history[2].xp, 1100)
+        eq((ns.GetStats("session")), 100 + 1100 + 50)
+    end)
+    it("learns the XP needed for each level it sees", function()
+        local ns, state, fire = Start(10, 900, 1000)
+        eq(ns.db.levelMax[10], 1000)
+        state.level, state.xp, state.max = 11, 20, 1100
+        fire("PLAYER_XP_UPDATE", "player")
+        eq(ns.db.levelMax[11], 1100)
+    end)
+    it("treats an implausible jump as one level", function()
+        local ns, state, fire, _, history = Start(10, 900, 1000)
+        state.level, state.xp, state.max = 40, 10, 5000
+        fire("PLAYER_XP_UPDATE", "player")
+        eq(#history, 1)
+        eq((ns.GetStats("session")), 110)
+    end)
+end)
+
 describe("rested XP", function()
     it("treats half of the pool drop as bonus", function()
         local ns, state, fire = Start(10, 0, 10000)
