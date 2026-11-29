@@ -53,6 +53,8 @@ local function NewFrame()
                 return function(_, name, fn) self.scripts[name] = fn end
             elseif key == "RegisterEvent" then
                 return function(_, event) self.events[event] = true end
+            elseif key == "NumLines" then
+                return function() return 0 end
             elseif key == "UnregisterEvent" then
                 return function(_, event) self.events[event] = nil end
             end
