@@ -4,7 +4,7 @@ local ADDON_NAME, ns = ...
 local DB_VERSION = 1
 local DEFAULT_MINIMAP_ANGLE = 275
 local PRICES_INTERVAL = 1             -- seconds; "PRICES" is sent at most this often
-local SORT_KEYS = { name = true, low = true, market = true, qty = true, seen = true }
+local SORT_KEYS = { name = true, low = true, market = true, margin = true, qty = true, seen = true }
 
 ns.PREFIX = "|cffed0a14RulZ:|r "
 

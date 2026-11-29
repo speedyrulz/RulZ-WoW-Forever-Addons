@@ -1,5 +1,5 @@
 -- Runs every test file. From the repository root: lua5.1 tests/lua/run.lua
-local files = { "auction", "levelup", "levelup-ui", "equipment", "equipment-ui", "toc" }
+local files = { "auction", "auction-ui", "levelup", "levelup-ui", "equipment", "equipment-ui", "toc" }
 local failed = false
 for _, name in ipairs(files) do
     print("== " .. name)

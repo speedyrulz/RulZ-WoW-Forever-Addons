@@ -416,6 +416,7 @@ local function Store(key, low, qty, dayMarket)
         countValue = countValue + 1
     end
     items[key] = BuildRecord(low, now, qty, ComputeMarket(history), history)
+    if ns.CheckAlert then ns.CheckAlert(key, low) end
     ns.Fire("PRICES")
     return true
 end
@@ -460,6 +461,9 @@ function ns.PurgeStale()
     for _, data in pairs(root.realms) do
         if type(data) == "table" and type(data.items) == "table" then
             for key in pairs(data.items) do used[key] = true end
+            if type(data.alerts) == "table" then
+                for key in pairs(data.alerts) do used[key] = true end -- an alert still needs its item's name
+            end
         end
     end
     for key in pairs(root.names) do
@@ -529,7 +533,7 @@ function ns.GetItems(searchText, sortKey, ascending)
 
     local n = 0
     local keys, ids, shown, qualities, lowerNames = {}, {}, {}, {}, {}
-    local lows, markets, qtys, seens = {}, {}, {}, {}
+    local lows, markets, qtys, seens, margins = {}, {}, {}, {}, {}
     for key, record in pairs(data.items) do
         local low, seen, qty, market = ParseHeader(record)
         local id = low and type(key) == "string" and strmatch(key, "^(%d+)")
@@ -550,6 +554,9 @@ function ns.GetItems(searchText, sortKey, ascending)
                 n = n + 1
                 keys[n], ids[n], shown[n], qualities[n], lowerNames[n] = key, tonumber(id), name, quality, lower
                 lows[n], markets[n], qtys[n], seens[n] = low, market, qty, seen
+                -- How far the market price is above the lowest buyout: what buying the lowest and
+                -- selling at market would make, as a share of the cost.
+                if market and low > 0 then margins[n] = (market - low) / low end
             end
         end
     end
@@ -558,6 +565,7 @@ function ns.GetItems(searchText, sortKey, ascending)
     if sortKey == "low" then values = lows
     elseif sortKey == "market" then values = markets
     elseif sortKey == "qty" then values = qtys
+    elseif sortKey == "margin" then values = margins
     elseif sortKey == "seen" then values = seens end
     local order = {}
     for index = 1, n do order[index] = index end
@@ -568,7 +576,7 @@ function ns.GetItems(searchText, sortKey, ascending)
         local i = order[position]
         out[position] = {
             key = keys[i], id = ids[i], name = shown[i], quality = qualities[i],
-            low = lows[i], market = markets[i], qty = qtys[i], seen = seens[i],
+            low = lows[i], market = markets[i], margin = margins[i], qty = qtys[i], seen = seens[i],
         }
     end
     return out

@@ -92,6 +92,8 @@ local function SellPrice(link, id)
     return floor(price)
 end
 
+ns.SellPrice = SellPrice
+
 local function AddValue(lines, label, unit, count, suffix)
     lines[#lines + 1] = { label, ns.FormatMoney(unit) .. (suffix or "") }
     if count > 1 then

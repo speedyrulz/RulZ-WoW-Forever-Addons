@@ -15,11 +15,12 @@ local selected, selectedItem, offset, dirty, searchDelay = nil, nil, 0, true, ni
 local scanElapsed, auctionElapsed, ageElapsed, scanDirty = 0, 0, 0, true
 local AGE_INTERVAL = 30             -- seconds between refreshes of "x min ago"
 local columns = {
-    { key = "name", label = "Item", x = 12, width = 170 },
-    { key = "low", label = "Lowest", x = 182, width = 120 },
-    { key = "market", label = "Market", x = 302, width = 120 },
-    { key = "qty", label = "Qty", x = 422, width = 52 },
-    { key = "seen", label = "Last seen", x = 474, width = 95 },
+    { key = "name", label = "Item", x = 12, width = 150 },
+    { key = "low", label = "Lowest", x = 162, width = 100 },
+    { key = "market", label = "Market", x = 262, width = 100 },
+    { key = "margin", label = "Margin", x = 362, width = 62 },
+    { key = "qty", label = "Qty", x = 424, width = 46 },
+    { key = "seen", label = "Last seen", x = 470, width = 99 },
 }
 
 local function Text(parent, font, x, y, width, align)
@@ -33,6 +34,14 @@ end
 
 local function Money(value)
     return value and ns.FormatMoney(value) or "-"
+end
+
+-- How far the market price is above the lowest buyout: "+35%", or "-" without both prices.
+local function MarginText(margin)
+    if not margin then return "-" end
+    local percent = math.floor(margin * 100 + 0.5)
+    if percent > 999 then return ">+999%" end
+    return string.format("%+d%%", percent)
 end
 
 local function PlaceFrame()
@@ -64,6 +73,8 @@ function ns.SetScalePercent(percent)
     end
 end
 
+function ns.GetSelectedKey() return selected end
+
 local function TogglePanel()
     if frame then ns.SetPanelShown(not frame:IsShown()) end
 end
@@ -84,6 +95,20 @@ local function IconFor(id)
         local _, _, _, _, icon = getter(id)
         return ns.Clean(icon)
     end
+end
+
+-- "Vendor: 50s (market is 4.2x)" and "Alert: below 8g", on a line of their own.
+local function VendorAndAlertText(item, price)
+    local parts = {}
+    local vendor = item and ns.SellPrice and ns.SellPrice(nil, item.id)
+    if vendor then
+        local times = price and price.market and string.format(" (market is %.1fx)", price.market / vendor) or ""
+        parts[#parts + 1] = "Vendor: " .. Money(vendor) .. times
+    end
+    local below = item and ns.GetAlert(item.key)
+    if below then parts[#parts + 1] = "Alert: below " .. Money(below) end
+    if #parts == 0 then return "" end
+    return "\n" .. table.concat(parts, "   ")
 end
 
 local function UpdateHistory()
@@ -111,7 +136,7 @@ local function UpdateHistory()
     historySummary:SetText(price and ("Lowest: " .. Money(price.low) .. "   Market: " .. Money(price.market)
         .. "   Qty: " .. tostring(price.qty or "-") .. "   Last seen: "
         .. (price.seen and ns.FormatAge(price.seen) or "-") .. "\n30-day low: " .. Money(low)
-        .. "   High: " .. Money(high)) or (selected and "No price recorded." or ""))
+        .. "   High: " .. Money(high) .. VendorAndAlertText(item, price)) or (selected and "No price recorded." or ""))
     local byDay = {}
     for _, day in ipairs(history) do byDay[day.day] = day end
     local today = ns.Today()
@@ -148,8 +173,9 @@ local function UpdateRows()
             row.cells[1]:SetText(item.name or ("Item " .. tostring(item.id or "?")))
             row.cells[2]:SetText(Money(item.low))
             row.cells[3]:SetText(Money(item.market))
-            row.cells[4]:SetText(item.qty and tostring(item.qty) or "-")
-            row.cells[5]:SetText(item.seen and ns.FormatAge(item.seen) or "-")
+            row.cells[4]:SetText(MarginText(item.margin))
+            row.cells[5]:SetText(item.qty and tostring(item.qty) or "-")
+            row.cells[6]:SetText(item.seen and ns.FormatAge(item.seen) or "-")
         else row:Hide() end
         -- A tooltip open on this row belongs to the item that was here before.
         if GameTooltip:IsShown() and GameTooltip:GetOwner() == row and row.tipKey ~= (item and item.key) then
@@ -309,6 +335,12 @@ local function CreatePanel()
     local clear = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
     clear:SetSize(50, 21); clear:SetPoint("LEFT", search, "RIGHT", 8, 0); clear:SetText("Clear")
     clear:SetScript("OnClick", function() search:SetText(""); search:ClearFocus() end)
+    local bagsButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    bagsButton:SetSize(56, 21); bagsButton:SetPoint("LEFT", clear, "RIGHT", 8, 0); bagsButton:SetText("Bags")
+    bagsButton:SetScript("OnClick", function() ns.ShowBagValue() end)
+    local exportButton = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
+    exportButton:SetSize(60, 21); exportButton:SetPoint("LEFT", bagsButton, "RIGHT", 6, 0); exportButton:SetText("Export")
+    exportButton:SetScript("OnClick", function() ns.ShowExport(search:GetText() or "") end)
     for _, col in ipairs(columns) do
         local header = CreateFrame("Button", nil, frame, "UIPanelButtonTemplate")
         header:SetSize(col.width - 2, 20); header:SetPoint("TOPLEFT", col.x, -81)
@@ -447,8 +479,136 @@ function ns.CreateUI()
             UpdateScan()
         end
     end)
+    ns.RegisterCallback("ALERTS", function() if frame:IsShown() then UpdateHistory() end end)
     ns.RegisterCallback("SCAN", function() scanDirty = true end)
     ns.RegisterCallback("AUCTION", function() scanDirty = true end)
+end
+
+-- Bag value ------------------------------------------------------------------
+
+function ns.ShowBagValue()
+    local result = ns.GetBagValue()
+    if #result.items == 0 then
+        print(ns.PREFIX .. "no item in your bags has a saved auction price yet."
+            .. (result.unpriced > 0 and (" " .. result.unpriced .. " have none.") or ""))
+        return
+    end
+    print(string.format("%sYour bags would fetch about %s at the auction house (market price where saved, else the "
+        .. "lowest buyout), against %s from a vendor.", ns.PREFIX, ns.FormatMoney(result.total), ns.FormatMoney(result.vendor)))
+    for index = 1, math.min(#result.items, ns.BAG_TOP_COUNT) do
+        local entry = result.items[index]
+        print(string.format("  %s x%d: %s", entry.link or ns.DisplayName(entry.key), entry.count, ns.FormatMoney(entry.value)))
+    end
+    local notes = {}
+    if result.unpriced > 0 then notes[#notes + 1] = result.unpriced .. " items have no saved price" end
+    if result.bound > 0 then notes[#notes + 1] = result.bound .. " bound stacks can't be sold" end
+    if result.pending then notes[#notes + 1] = "some item data was still loading, so run this again" end
+    if #notes > 0 then print(ns.PREFIX .. table.concat(notes, "; ") .. ".") end
+end
+
+-- Export window --------------------------------------------------------------
+
+local exportFrame, exportBox, exportNote
+
+local function CreateExportWindow()
+    exportFrame = CreateFrame("Frame", "RulZAuctionPriceTrackerExportFrame", UIParent, "BackdropTemplate")
+    exportFrame:SetSize(560, 420)
+    exportFrame:SetPoint("CENTER")
+    exportFrame:SetFrameStrata("DIALOG")
+    exportFrame:SetToplevel(true)
+    exportFrame:SetClampedToScreen(true)
+    exportFrame:SetMovable(true)
+    exportFrame:EnableMouse(true)
+    exportFrame:RegisterForDrag("LeftButton")
+    exportFrame:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    exportFrame:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+    exportFrame:SetBackdrop({ bgFile = "Interface\\Tooltips\\UI-Tooltip-Background", edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 16, insets = { left = 4, right = 4, top = 4, bottom = 4 } })
+    exportFrame:SetBackdropColor(unpack(PANEL_COLOR))
+    exportFrame:SetBackdropBorderColor(unpack(BORDER_COLOR))
+    Text(exportFrame, "GameFontNormal", 14, -12):SetText("Export prices")
+    exportNote = Text(exportFrame, "GameFontHighlightSmall", 14, -34, 520)
+    local close = CreateFrame("Button", nil, exportFrame, "UIPanelCloseButton")
+    close:SetSize(24, 24); close:SetPoint("TOPRIGHT", -3, -3)
+    close:SetScript("OnClick", function() exportFrame:Hide() end)
+    local scroll = CreateFrame("ScrollFrame", "RulZAuctionPriceTrackerExportScroll", exportFrame, "UIPanelScrollFrameTemplate")
+    scroll:SetPoint("TOPLEFT", 14, -56)
+    scroll:SetPoint("BOTTOMRIGHT", -34, 14)
+    exportBox = CreateFrame("EditBox", nil, scroll)
+    exportBox:SetMultiLine(true)
+    exportBox:SetAutoFocus(false)
+    exportBox:SetFontObject("ChatFontNormal")
+    exportBox:SetWidth(500)
+    exportBox:SetMaxLetters(0)
+    exportBox:SetScript("OnEscapePressed", function() exportFrame:Hide() end)
+    scroll:SetScrollChild(exportBox)
+    tinsert(UISpecialFrames, "RulZAuctionPriceTrackerExportFrame")
+    exportFrame:Hide()
+end
+
+-- Shows the saved prices (those matching `filter`) as CSV, selected ready to copy.
+function ns.ShowExport(filter)
+    if not exportFrame then CreateExportWindow() end
+    local text, written, total = ns.BuildExport(filter, ns.db.sortKey, ns.db.sortAscending)
+    exportNote:SetText(written == 0 and "No saved prices to export."
+        or string.format("%d of %d items%s. Press Ctrl+C to copy, then paste into a spreadsheet or file.",
+            written, total, total > written and " (the most the window holds)" or ""))
+    exportBox:SetText(text)
+    exportFrame:Show()
+    exportBox:SetFocus()
+    exportBox:HighlightText()
+end
+
+-- Alerts ---------------------------------------------------------------------
+
+local function ShowAlerts()
+    local list = ns.GetAlertList()
+    if #list == 0 then
+        print(ns.PREFIX .. "no price alerts. Set one with /rah alert [item link] 5g 20s.")
+        return
+    end
+    print(ns.PREFIX .. "price alerts for this realm:")
+    for _, alert in ipairs(list) do
+        print(string.format("  %s: below %s (saved lowest: %s)", alert.name, ns.FormatMoney(alert.below),
+            alert.low and ns.FormatMoney(alert.low) or "none"))
+    end
+end
+
+-- /rah alert [item link] <amount>, /rah alert remove [item link]. Without a link, the item selected in
+-- the window is used.
+local function AlertCommand(argument)
+    local link = argument:match("(|H[^|]*item:[^|]+|h%[[^%]]*%]|h)")
+    local rest = link and argument:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", ""):gsub("|H[^|]*item:[^|]+|h%[[^%]]*%]|h", "") or argument
+    rest = strtrim(rest):lower()
+    local removing = rest:match("^remove%s*(.-)$")
+    local key
+    if link then
+        local found, pending = ns.KeyFromLink(link)
+        if pending then print(ns.PREFIX .. "that item's data is still loading. Try again in a moment."); return end
+        key = found
+    else
+        key = ns.GetSelectedKey()
+    end
+    if not key then
+        print(ns.PREFIX .. "which item? Put its link in the command, or select it in the window first.")
+        return
+    end
+    if removing ~= nil then
+        print(ns.PREFIX .. (ns.RemoveAlert(key) and ("alert removed for " .. ns.DisplayName(key) .. ".")
+            or ("no alert set for " .. ns.DisplayName(key) .. ".")))
+        return
+    end
+    local copper = ns.ParseMoney(rest)
+    if not copper then
+        print(ns.PREFIX .. "the amount wasn't clear. Try 5g, 1g 50s or 20s 5c.")
+        return
+    end
+    if ns.SetAlert(key, copper) then
+        local price = ns.GetPrice(key)
+        print(string.format("%sAlert set: %s below %s%s.", ns.PREFIX, ns.DisplayName(key), ns.FormatMoney(copper),
+            price and (" (saved lowest is " .. ns.FormatMoney(price.low) .. ")") or ""))
+    else
+        print(ns.PREFIX .. "couldn't set the alert yet. The realm isn't known.")
+    end
 end
 
 SLASH_RULZAUCTIONPRICETRACKER1 = "/rulzah"
@@ -465,5 +625,10 @@ SlashCmdList["RULZAUCTIONPRICETRACKER"] = function(input)
     elseif command == "status" then
         for _, line in ipairs(ns.GetDiagnostics()) do print(ns.PREFIX .. line) end
     elseif command == "config" then ns.OpenOptions()
-    else print(ns.PREFIX .. "/rah toggles the window. Also: scan, status, minimap [show|hide], reset, config, help.") end
+    elseif command == "bags" then ns.ShowBagValue()
+    elseif command == "export" then ns.ShowExport("")
+    elseif command == "alerts" then ShowAlerts()
+    elseif command:sub(1, 5) == "alert" then AlertCommand(strtrim(input):sub(6))
+    else print(ns.PREFIX .. "/rah toggles the window. Also: scan, bags, export, alerts, alert [item link] 5g, "
+        .. "alert remove [item link], status, minimap [show|hide], reset, config, help.") end
 end
