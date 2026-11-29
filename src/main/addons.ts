@@ -1,4 +1,4 @@
-import { cp, mkdir, readFile, rename, rm } from 'node:fs/promises'
+import { access, cp, mkdir, readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AddonStatus, AddonView, CatalogEntry } from '@shared/types'
 
@@ -25,10 +25,16 @@ async function readVersion(addonDir: string, id: string): Promise<string | null>
   }
 }
 
+/** The leading digits of one part, so "2-beta" reads as 2 and anything else as 0. */
+function versionPart(part: string): number {
+  const digits = part.match(/^\d+/)?.[0]
+  return digits ? Number(digits) : 0
+}
+
 /** Negative when a is older than b. */
 export function compareVersions(a: string, b: string): number {
-  const left = a.split('.').map(Number)
-  const right = b.split('.').map(Number)
+  const left = a.split('.').map(versionPart)
+  const right = b.split('.').map(versionPart)
   for (let i = 0; i < Math.max(left.length, right.length); i++) {
     const difference = (left[i] ?? 0) - (right[i] ?? 0)
     if (difference !== 0) return difference
@@ -116,8 +122,14 @@ export async function uninstallAddon(
   moveToTrash: (path: string) => Promise<void>
 ): Promise<void> {
   await requireCatalogId(paths, id)
+  const target = join(addonsFolder(wowDir), id)
   try {
-    await moveToTrash(join(addonsFolder(wowDir), id))
+    await access(target)
+  } catch {
+    return // nothing to remove
+  }
+  try {
+    await moveToTrash(target)
   } catch (error) {
     throw friendlyError(error)
   }

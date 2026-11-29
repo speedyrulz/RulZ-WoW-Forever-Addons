@@ -206,6 +206,7 @@ local function IsAuctioneer(interaction)
         and interaction == kinds.Auctioneer
 end
 
+local purged = false
 local engine = CreateFrame("Frame")
 engine:RegisterEvent("ADDON_LOADED")
 engine:SetScript("OnEvent", function(self, event, ...)
@@ -223,6 +224,10 @@ engine:SetScript("OnEvent", function(self, event, ...)
             SafeCall(ns.CreateOptions) -- last, so a settings error can't stop the window
         end
     elseif event == "PLAYER_ENTERING_WORLD" then
+        if not purged then
+            purged = true
+            SafeCall(ns.PurgeStale)
+        end
         -- The realm and faction may only be known now, after the window was
         -- already filled.
         ns.Fire("PRICES")

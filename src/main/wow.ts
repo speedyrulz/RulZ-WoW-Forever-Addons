@@ -80,9 +80,17 @@ async function registryPaths(): Promise<string[]> {
   return values.filter((path): path is string => path !== null)
 }
 
+const DRIVE_PROBE_MS = 1500
+
+/** A disconnected network drive can block for many seconds, so each probe gets a short deadline. */
+async function driveExists(path: string): Promise<boolean> {
+  const timeout = new Promise<boolean>((done) => setTimeout(() => done(false), DRIVE_PROBE_MS).unref())
+  return Promise.race([exists(path), timeout])
+}
+
 async function commonPaths(): Promise<string[]> {
   const letters = [...'CDEFGHIJKLMNOPQRSTUVWXYZ']
-  const drives = await Promise.all(letters.map(async (l) => ((await exists(`${l}:\\`)) ? `${l}:\\` : null)))
+  const drives = await Promise.all(letters.map(async (l) => ((await driveExists(`${l}:\\`)) ? `${l}:\\` : null)))
   return drives
     .filter((drive): drive is string => drive !== null)
     .flatMap((drive) => COMMON_FOLDERS.map((parts) => join(drive, ...parts, WOW_FOLDER)))
