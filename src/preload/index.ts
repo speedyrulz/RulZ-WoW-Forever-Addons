@@ -10,6 +10,7 @@ const api: InstallerApi = {
   openSettingsFolder: () => ipcRenderer.invoke('wow:openSettings'),
   launchGame: () => ipcRenderer.invoke('wow:launch'),
   listAddons: () => ipcRenderer.invoke('addons:list'),
+  checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   install: (id) => ipcRenderer.invoke('addons:install', id),
   uninstall: (id) => ipcRenderer.invoke('addons:uninstall', id),
   updateAll: () => ipcRenderer.invoke('addons:updateAll')

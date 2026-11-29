@@ -15,6 +15,8 @@ export interface AddonView extends CatalogEntry {
   icon: string
   status: AddonStatus
   installedVersion: string | null
+  /** Where `version` comes from: the copy bundled with the installer, or a newer one found on GitHub. */
+  source: 'bundled' | 'online'
 }
 
 export interface WowState {
@@ -50,6 +52,7 @@ export interface InstallerApi {
   openSettingsFolder(): Promise<void>
   launchGame(): Promise<void>
   listAddons(): Promise<AddonView[]>
+  checkForUpdates(): Promise<AddonView[]>
   install(id: string): Promise<AddonView[]>
   uninstall(id: string): Promise<AddonView[]>
   updateAll(): Promise<UpdateAllResult>

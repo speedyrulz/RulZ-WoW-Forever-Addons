@@ -5,6 +5,7 @@ import logo from './assets/logo.png'
 import mark from './assets/mark.png'
 import { AddonCard } from './components/AddonCard'
 import { FolderPanel } from './components/FolderPanel'
+import { OnlineBar } from './components/OnlineBar'
 import { UpdateBar } from './components/UpdateBar'
 
 interface Notice {
@@ -24,6 +25,7 @@ export function App() {
   const [scanning, setScanning] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [updatingAll, setUpdatingAll] = useState(false)
+  const [checking, setChecking] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
 
   const load = async (nextWow: WowState): Promise<void> => {
@@ -83,6 +85,24 @@ export function App() {
     setUpdatingAll(false)
   }
 
+  const checkForUpdates = async (): Promise<void> => {
+    setChecking(true)
+    setNotice(null)
+    try {
+      const list = await api.checkForUpdates()
+      setAddons(list)
+      const newer = list.filter((addon) => addon.source === 'online')
+      setNotice(
+        newer.length > 0
+          ? { tone: 'ok', text: `Newer versions found on GitHub: ${newer.map((addon) => `${addon.name} ${addon.version}`).join(', ')}.` }
+          : { tone: 'ok', text: 'This installer already has the latest versions.' }
+      )
+    } catch (error) {
+      setNotice({ tone: 'error', text: errorText(error) })
+    }
+    setChecking(false)
+  }
+
   const reportFailure = (error: unknown): void => setNotice({ tone: 'error', text: errorText(error) })
   const outdated = addons.filter((addon) => addon.status === 'update-available').length
 
@@ -123,6 +143,8 @@ export function App() {
                 .catch(reportFailure)
             }
           />
+
+          <OnlineBar checking={checking} disabled={updatingAll || busyId !== null} onCheck={() => void checkForUpdates()} />
 
           {outdated > 0 && (
             <UpdateBar
