@@ -26,6 +26,8 @@
       "Average item level and a count of empty slots",
       "Upgrade marks on empty slots and your three lowest item levels",
       "Sort by slot order or lowest item level first",
+      "Suggests a better item from your bags for each slot, only ones you can use",
+      "Notes on worn-out gear, missing enchants and empty gem sockets",
       "Opens from /rulzgear, a minimap button or a button on the character sheet"
     ]
   },

@@ -1,95 +1,14 @@
 package.path = "tests/lua/?.lua;" .. package.path
 local H = require("harness")
 local describe, it, eq, truthy, near = H.describe, H.it, H.eq, H.truthy, H.near
-
-local SLOT_NAMES = {
-    "HeadSlot", "NeckSlot", "ShoulderSlot", "BackSlot", "ChestSlot", "WristSlot", "HandsSlot",
-    "WaistSlot", "LegsSlot", "FeetSlot", "Finger0Slot", "Finger1Slot", "Trinket0Slot",
-    "Trinket1Slot", "MainHandSlot", "SecondaryHandSlot", "RangedSlot",
-}
-local SLOT_ID = {}
-for id, name in ipairs(SLOT_NAMES) do SLOT_ID[name] = id end
-
--- `worn` maps a slot name to { ilvl, name, stats, twoHand, lines, required, quality }.
--- Returns the addon plus the table to change between calls.
-local function Start(worn, options)
-    options = options or {}
-    local byLink = {}
-    local game = { worn = worn, loaded = true }
-
-    local function itemAt(id)
-        local item
-        for name, candidate in pairs(game.worn) do
-            if SLOT_ID[name] == id then item = candidate end
-        end
-        return item
-    end
-
-    local ns, env = H.NewAddon("RulZEquipmentTracker", { "Core.lua" }, {
-        GetInventorySlotInfo = function(name)
-            if options.noRanged and name == "RangedSlot" then error("no such slot") end
-            return SLOT_ID[name], "empty-" .. name
-        end,
-        GetInventoryItemLink = function(_, id)
-            local item = itemAt(id)
-            if not item then return nil end
-            local link = "item:" .. id .. "|h[" .. (item.name or ("Item" .. id)) .. "]|h"
-            byLink[link] = item
-            return link
-        end,
-        GetInventoryItemTexture = function(_, id) return "icon-" .. id end,
-        GetInventoryItemQuality = function() return 2 end,
-        GetItemInfo = function(link)
-            local item = byLink[link]
-            if not item or not game.loaded then return nil end
-            return item.name or "Item", link, item.quality or 3, item.ilvl, item.required or 0
-        end,
-        GetItemInfoInstant = function(link)
-            local item = byLink[link]
-            return 1, "Armor", "Cloth", item and item.twoHand and "INVTYPE_2HWEAPON" or "INVTYPE_CHEST"
-        end,
-        C_Item = {
-            GetDetailedItemLevelInfo = function(link)
-                local item = byLink[link]
-                return item and item.ilvl
-            end,
-            GetItemStats = function(link)
-                local item = byLink[link]
-                return item and item.stats or {}
-            end,
-        },
-        C_TooltipInfo = {
-            GetInventoryItem = function(_, id)
-                local item = itemAt(id)
-                if not game.loaded or not item or not item.lines then return nil end
-                local lines = {}
-                for index, text in ipairs(item.lines) do lines[index] = { leftText = text } end
-                return { lines = lines }
-            end,
-        },
-        ITEM_SPELL_TRIGGER_ONEQUIP = "Equip:",
-        ITEM_MOD_STRENGTH_SHORT = "Strength",
-        ITEM_MOD_STAMINA_SHORT = "Stamina",
-        ITEM_MOD_AGILITY_SHORT = "Agility",
-        ITEM_MOD_ATTACK_POWER_SHORT = "Attack Power",
-    })
-    ns.CreateUI, ns.CreateOptions, ns.Refresh = function() end, function() end, function() end
-    local engine = env.frames[1]
-    engine.scripts.OnEvent(engine, "ADDON_LOADED", "RulZEquipmentTracker")
-    return ns, env, game
-end
+local Gear = require("gear")
+local Start, Item, SLOT_NAMES = Gear.Start, Gear.Item, Gear.SLOT_NAMES
 
 local function Row(rows, label)
     for _, row in ipairs(rows) do
         if row.label == label then return row end
     end
     error("no row labelled " .. label)
-end
-
-local function Item(ilvl, extra)
-    local item = { ilvl = ilvl }
-    for k, v in pairs(extra or {}) do item[k] = v end
-    return item
 end
 
 describe("reading the slots", function()
@@ -278,6 +197,279 @@ describe("refreshing", function()
         eq(refreshes, 1)
         ns.RequestRefresh()
         eq(#timers, 2, "a new request after the refresh is queued again")
+    end)
+end)
+
+describe("missing enchants", function()
+    it("flags an unenchanted piece in a slot that takes enchants", function()
+        local ns = Start({ ChestSlot = Item(50, { quality = 3 }), WristSlot = Item(50, { quality = 3, enchant = 1883 }) })
+        local rows = ns.GetGear()
+        eq(Row(rows, "Chest").missingEnchant, true)
+        eq(Row(rows, "Wrist").missingEnchant, false)
+    end)
+    it("leaves alone slots that have no enchants, empty slots and plain items", function()
+        local ns = Start({
+            NeckSlot = Item(50, { quality = 4 }), Trinket0Slot = Item(50, { quality = 4 }),
+            FeetSlot = Item(10, { quality = 1 }), -- white
+            HandsSlot = Item(10, { quality = 0 }), -- grey
+        })
+        local rows = ns.GetGear()
+        eq(Row(rows, "Neck").missingEnchant, false)
+        eq(Row(rows, "Trinket 1").missingEnchant, false)
+        eq(Row(rows, "Feet").missingEnchant, false)
+        eq(Row(rows, "Hands").missingEnchant, false)
+        eq(Row(rows, "Back").missingEnchant, nil, "an empty slot")
+    end)
+    it("checks weapons and shields but not an item held in the off hand", function()
+        local ns = Start({
+            MainHandSlot = Item(50, { quality = 3, loc = "INVTYPE_WEAPON" }),
+            SecondaryHandSlot = Item(50, { quality = 3, loc = "INVTYPE_SHIELD" }),
+        })
+        local rows, _ = ns.GetGear()
+        eq(Row(rows, "Main Hand").missingEnchant, true)
+        eq(Row(rows, "Off Hand").missingEnchant, true)
+        local held = Start({ SecondaryHandSlot = Item(50, { quality = 3, loc = "INVTYPE_HOLDABLE" }) })
+        eq(Row((held.GetGear()), "Off Hand").missingEnchant, false)
+    end)
+    it("can be switched off", function()
+        local ns = Start({ ChestSlot = Item(50, { quality = 3, sockets = 1 }) })
+        ns.SetWarnings(false)
+        local row = Row(ns.GetGear(), "Chest")
+        eq(row.missingEnchant, nil)
+        eq(row.emptySockets, nil)
+        ns.SetWarnings(true)
+        eq(Row(ns.GetGear(), "Chest").missingEnchant, true)
+    end)
+end)
+
+describe("empty sockets", function()
+    it("counts the sockets the item has less the gems in it", function()
+        local ns = Start({
+            HeadSlot = Item(50, { sockets = 3, gems = { 111, 0, 0, 0 } }),
+            NeckSlot = Item(50, { sockets = 2, gems = { 111, 222, 0, 0 } }),
+            ShoulderSlot = Item(50, { sockets = 1 }),
+            BackSlot = Item(50),
+        })
+        local rows = ns.GetGear()
+        eq(Row(rows, "Head").emptySockets, 2)
+        eq(Row(rows, "Neck").emptySockets, 0)
+        eq(Row(rows, "Shoulder").emptySockets, 1)
+        eq(Row(rows, "Back").emptySockets, 0, "no sockets on a client without them")
+    end)
+    it("counts them in the summary", function()
+        local ns = Start({
+            HeadSlot = Item(50, { sockets = 1 }),
+            ChestSlot = Item(50, { quality = 3 }),
+            NeckSlot = Item(50),
+        })
+        local _, summary = ns.GetGear()
+        eq(summary.warnings, 2)
+    end)
+end)
+
+describe("durability", function()
+    it("reads the share left in each slot that wears out", function()
+        local ns = Start({
+            HeadSlot = Item(50, { durability = { cur = 20, max = 100 } }),
+            NeckSlot = Item(50),
+        })
+        local rows = ns.GetGear()
+        near(Row(rows, "Head").durability.pct, 0.2)
+        eq(Row(rows, "Neck").durability, nil)
+    end)
+    it("reports the lowest one", function()
+        local ns = Start({
+            HeadSlot = Item(50, { durability = { cur = 80, max = 100 } }),
+            ChestSlot = Item(50, { durability = { cur = 15, max = 120 } }),
+            LegsSlot = Item(50, { durability = { cur = 0, max = 90 } }),
+        })
+        local _, summary = ns.GetGear()
+        eq(summary.lowestDurability.label, "Legs")
+        eq(summary.lowestDurability.pct, 0)
+    end)
+    it("has none to report with nothing that wears out", function()
+        local _, summary = Start({ NeckSlot = Item(50) }).GetGear()
+        eq(summary.lowestDurability, nil)
+    end)
+    it("ignores a slot that reports nonsense", function()
+        local ns = Start({ HeadSlot = Item(50, { durability = { cur = 5, max = 0 } }) })
+        eq(Row(ns.GetGear(), "Head").durability, nil)
+    end)
+end)
+
+local function Bag(game, ...)
+    -- Puts items in bag 0, one after another.
+    for slot, item in ipairs({ ... }) do game.bags[0] = game.bags[0] or {}; game.bags[0][slot] = item end
+end
+
+describe("better gear in the bags", function()
+    it("suggests a bag item with a higher item level for its slot", function()
+        local ns, _, game = Start({ HeadSlot = Item(40) })
+        Bag(game, Item(55, { loc = "INVTYPE_HEAD", name = "Better Helm" }), Item(30, { loc = "INVTYPE_HEAD" }))
+        local rows, summary = ns.GetGear()
+        local bag = Row(rows, "Head").bag
+        eq(bag.ilvl, 55)
+        eq(bag.gain, 15)
+        truthy(bag.link:find("Better Helm", 1, true))
+        eq(summary.bagUpgrades, 1)
+    end)
+    it("suggests nothing for an equal or lower item level", function()
+        local ns, _, game = Start({ HeadSlot = Item(40) })
+        Bag(game, Item(40, { loc = "INVTYPE_HEAD" }), Item(10, { loc = "INVTYPE_HEAD" }))
+        eq(Row(ns.GetGear(), "Head").bag, nil)
+    end)
+    it("suggests anything usable for an empty slot, counting the whole item level as the gain", function()
+        local ns, _, game = Start({})
+        Bag(game, Item(20, { loc = "INVTYPE_HEAD" }))
+        eq(Row(ns.GetGear(), "Head").bag.gain, 20)
+    end)
+    it("ignores what is not worn gear, and gear for no slot here", function()
+        local ns, _, game = Start({})
+        Bag(game, Item(90, { notGear = true }), Item(90, { loc = "INVTYPE_BODY" }), Item(90, { loc = "INVTYPE_TABARD" }))
+        local _, summary = ns.GetGear()
+        eq(summary.bagUpgrades, 0)
+    end)
+    it("skips an item drawn in red on its tooltip, and picks the next best", function()
+        local ns, _, game = Start({ HeadSlot = Item(40) })
+        Bag(game,
+            Item(70, { loc = "INVTYPE_HEAD", red = { "Plate" }, name = "Plate Helm" }),
+            Item(55, { loc = "INVTYPE_HEAD", name = "Cloth Hat" }))
+        local bag = Row(ns.GetGear(), "Head").bag
+        truthy(bag.link:find("Cloth Hat", 1, true), bag.link)
+    end)
+    it("skips an item above the character's level", function()
+        local ns, _, game = Start({ HeadSlot = Item(40) })
+        game.level = 30
+        Bag(game, Item(70, { loc = "INVTYPE_HEAD", required = 45 }), Item(50, { loc = "INVTYPE_HEAD", required = 30 }))
+        eq(Row(ns.GetGear(), "Head").bag.ilvl, 50)
+    end)
+    it("gives the best ring to the weaker finger and the next to the other", function()
+        local ns, _, game = Start({ Finger0Slot = Item(30), Finger1Slot = Item(50) })
+        Bag(game, Item(60, { loc = "INVTYPE_FINGER" }), Item(40, { loc = "INVTYPE_FINGER" }), Item(55, { loc = "INVTYPE_FINGER" }))
+        local rows = ns.GetGear()
+        eq(Row(rows, "Finger 1").bag.ilvl, 60)
+        eq(Row(rows, "Finger 2").bag.ilvl, 55)
+    end)
+    it("does not offer one ring to both fingers", function()
+        local ns, _, game = Start({ Finger0Slot = Item(30), Finger1Slot = Item(31) })
+        Bag(game, Item(60, { loc = "INVTYPE_FINGER" }))
+        local rows, summary = ns.GetGear()
+        eq(Row(rows, "Finger 1").bag.ilvl, 60)
+        eq(Row(rows, "Finger 2").bag, nil)
+        eq(summary.bagUpgrades, 1)
+    end)
+    it("pairs trinkets the same way", function()
+        local ns, _, game = Start({ Trinket0Slot = Item(40), Trinket1Slot = Item(20) })
+        Bag(game, Item(30, { loc = "INVTYPE_TRINKET" }))
+        local rows = ns.GetGear()
+        eq(Row(rows, "Trinket 2").bag.ilvl, 30)
+        eq(Row(rows, "Trinket 1").bag, nil)
+    end)
+    it("looks in every bag", function()
+        local ns, _, game = Start({ HeadSlot = Item(40) })
+        game.bags[3] = { [5] = Item(77, { loc = "INVTYPE_HEAD" }) }
+        eq(Row(ns.GetGear(), "Head").bag.ilvl, 77)
+    end)
+
+end)
+
+describe("better weapons in the bags", function()
+    it("suggests a better one-hander for a one-hander, and a two-hander for a two-hander", function()
+        local ns, _, game = Start({ MainHandSlot = Item(40, { loc = "INVTYPE_WEAPON" }) })
+        Bag(game, Item(60, { loc = "INVTYPE_2HWEAPON" }), Item(50, { loc = "INVTYPE_WEAPON", name = "Sword" }))
+        truthy(Row(ns.GetGear(), "Main Hand").bag.link:find("Sword", 1, true), "never swaps to a two-hander")
+        local two, _, game2 = Start({ MainHandSlot = Item(40, { twoHand = true }) })
+        Bag(game2, Item(50, { loc = "INVTYPE_WEAPON" }), Item(60, { loc = "INVTYPE_2HWEAPON", name = "Maul" }))
+        truthy(Row(two.GetGear(), "Main Hand").bag.link:find("Maul", 1, true))
+    end)
+    it("does not offer a two-hander while a shield is worn", function()
+        local ns, _, game = Start({
+            MainHandSlot = Item(40, { loc = "INVTYPE_WEAPON" }),
+            SecondaryHandSlot = Item(40, { loc = "INVTYPE_SHIELD" }),
+        })
+        Bag(game, Item(90, { loc = "INVTYPE_2HWEAPON" }))
+        eq(Row(ns.GetGear(), "Main Hand").bag, nil)
+    end)
+    it("offers a two-hander for an empty main hand when the off hand is empty too", function()
+        local ns, _, game = Start({})
+        Bag(game, Item(60, { loc = "INVTYPE_2HWEAPON" }))
+        eq(Row(ns.GetGear(), "Main Hand").bag.ilvl, 60)
+    end)
+    it("suggests shields and held items for the off hand", function()
+        local ns, _, game = Start({
+            MainHandSlot = Item(40, { loc = "INVTYPE_WEAPON" }),
+            SecondaryHandSlot = Item(30, { loc = "INVTYPE_SHIELD" }),
+        })
+        Bag(game, Item(45, { loc = "INVTYPE_SHIELD", name = "Tower" }), Item(44, { loc = "INVTYPE_HOLDABLE" }))
+        truthy(Row(ns.GetGear(), "Off Hand").bag.link:find("Tower", 1, true))
+    end)
+    it("offers nothing for the off hand while a two-hander is worn", function()
+        local ns, _, game = Start({ MainHandSlot = Item(40, { twoHand = true }) })
+        Bag(game, Item(60, { loc = "INVTYPE_SHIELD" }))
+        eq(Row(ns.GetGear(), "Off Hand").bag, nil)
+    end)
+    it("does not offer a one-hander for the off hand (it may not be able to dual wield)", function()
+        local ns, _, game = Start({ MainHandSlot = Item(40, { loc = "INVTYPE_WEAPON" }) })
+        Bag(game, Item(60, { loc = "INVTYPE_WEAPON" }))
+        eq(Row(ns.GetGear(), "Off Hand").bag, nil)
+    end)
+end)
+
+describe("looking in the bags", function()
+    it("scans once, and again when the bags change", function()
+        local ns, _, game = Start({ HeadSlot = Item(40) })
+        Bag(game, Item(55, { loc = "INVTYPE_HEAD" }))
+        ns.GetGear()
+        local after = game.calls.bagSlots
+        ns.GetGear()
+        eq(game.calls.bagSlots, after, "no new scan")
+        game.bags[0][2] = Item(80, { loc = "INVTYPE_HEAD" })
+        game.fire("BAG_UPDATE_DELAYED")
+        eq(Row(ns.GetGear(), "Head").bag.ilvl, 80)
+        truthy(game.calls.bagSlots > after)
+    end)
+    it("checks an item's tooltip once", function()
+        local ns, _, game = Start({ HeadSlot = Item(40) })
+        Bag(game, Item(55, { loc = "INVTYPE_HEAD" }))
+        ns.GetGear(); ns.GetGear(); ns.GetGear()
+        eq(game.calls.bagTip, 1)
+    end)
+    it("asks again about usability after a level up", function()
+        local ns, _, game = Start({ HeadSlot = Item(40) })
+        Bag(game, Item(55, { loc = "INVTYPE_HEAD" }))
+        ns.GetGear()
+        game.fire("PLAYER_LEVEL_UP", 61)
+        ns.GetGear()
+        eq(game.calls.bagTip, 2)
+    end)
+    it("waits for item data and suggests once it arrives", function()
+        local ns, _, game = Start({ HeadSlot = Item(40) })
+        Bag(game, Item(55, { loc = "INVTYPE_HEAD" }))
+        game.loaded = false
+        local rows = ns.GetGear()
+        eq(Row(rows, "Head").bag, nil)
+        eq(ns.hasPending, true)
+        game.loaded = true
+        game.fire("GET_ITEM_INFO_RECEIVED")
+        eq(Row(ns.GetGear(), "Head").bag.ilvl, 55)
+    end)
+    it("can be switched off, and then does not look", function()
+        local ns, _, game = Start({ HeadSlot = Item(40) })
+        Bag(game, Item(55, { loc = "INVTYPE_HEAD" }))
+        ns.SetBagSuggestions(false)
+        game.calls.bagSlots = 0
+        local rows, summary = ns.GetGear()
+        eq(Row(rows, "Head").bag, nil)
+        eq(summary.bagUpgrades, 0)
+        eq(game.calls.bagSlots, 0)
+        ns.SetBagSuggestions(true)
+        eq(Row(ns.GetGear(), "Head").bag.ilvl, 55)
+    end)
+    it("copes with a client that has no bag functions", function()
+        local ns, env = Start({ HeadSlot = Item(40) })
+        env.C_Container = nil
+        local rows = ns.GetGear()
+        eq(Row(rows, "Head").bag, nil)
     end)
 end)
 

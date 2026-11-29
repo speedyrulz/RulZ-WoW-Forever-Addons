@@ -30,7 +30,8 @@ read_globals = {
     "time", "date", "strtrim", "C_Container", "GetInventoryItemCount", "GetLootSlotInfo",
     "GetQuestItemInfo", "GetInboxItem", "GetMerchantItemInfo", "GetSendMailItem",
     "GetTradePlayerItemInfo", "GetTradeTargetItemInfo", "ItemRefTooltip", "ChatEdit_InsertLink",
-    "UISpecialFrames",
+    "UISpecialFrames", "GetInventoryItemDurability", "GetContainerNumSlots", "GetContainerItemLink",
+    "NUM_BAG_SLOTS",
     "GameFontHighlight", "GameFontHighlightSmall", "GameFontNormalSmall", "GameFontNormalLarge",
 }
 -- Slash commands are registered as SLASH_<NAME>1, SLASH_<NAME>2 globals.

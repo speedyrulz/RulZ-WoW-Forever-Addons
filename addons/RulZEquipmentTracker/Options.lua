@@ -69,6 +69,10 @@ function ns.CreateOptions()
         function() return ns.db.sortMode == "ilvl" end,
         function(on) ns.SetSortMode(on and "ilvl" or "slot") end)
     NewScaleSlider(page, -138)
+    NewCheckbox(page, "Warn about missing enchants, empty gem sockets and worn-out gear", -196,
+        function() return ns.db.warnings end, ns.SetWarnings)
+    NewCheckbox(page, "Suggest better items from my bags", -224,
+        function() return ns.db.bagSuggestions end, ns.SetBagSuggestions)
 
     page:SetScript("OnShow", function()
         for _, sync in ipairs(syncFunctions) do

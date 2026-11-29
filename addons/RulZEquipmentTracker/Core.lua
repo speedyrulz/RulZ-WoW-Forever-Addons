@@ -7,6 +7,12 @@ local DEFAULT_MINIMAP_ANGLE = 245 -- the Level Up Tracker's button sits at 215
 local TWO_HAND_LOC = "INVTYPE_2HWEAPON"
 local EQUIP_TRIGGER_FALLBACK = "Equip:"
 local EQUIP_COLOR = "|cff1eff00"
+local ENCHANT_MIN_QUALITY = 2     -- no enchant warning for grey and white items
+local SCAN_TIP_NAME = "RulZEquipmentTrackerScanTip"
+local RED_MIN, OTHER_MAX = 0.9, 0.25 -- the game draws what you can't use in red
+
+-- A slot at or below this share of its durability is flagged.
+ns.LOW_DURABILITY = 0.30
 
 ns.SORT_MODES = {
     { key = "slot", label = "Slot order" },
@@ -18,21 +24,39 @@ local SLOT_DEFINITIONS = {
     { name = "HeadSlot",          label = "Head" },
     { name = "NeckSlot",          label = "Neck" },
     { name = "ShoulderSlot",      label = "Shoulder" },
-    { name = "BackSlot",          label = "Back" },
-    { name = "ChestSlot",         label = "Chest" },
-    { name = "WristSlot",         label = "Wrist" },
-    { name = "HandsSlot",         label = "Hands" },
+    { name = "BackSlot",          label = "Back", enchant = true },
+    { name = "ChestSlot",         label = "Chest", enchant = true },
+    { name = "WristSlot",         label = "Wrist", enchant = true },
+    { name = "HandsSlot",         label = "Hands", enchant = true },
     { name = "WaistSlot",         label = "Waist" },
     { name = "LegsSlot",          label = "Legs" },
-    { name = "FeetSlot",          label = "Feet" },
+    { name = "FeetSlot",          label = "Feet", enchant = true },
     { name = "Finger0Slot",       label = "Finger 1" },
     { name = "Finger1Slot",       label = "Finger 2" },
     { name = "Trinket0Slot",      label = "Trinket 1" },
     { name = "Trinket1Slot",      label = "Trinket 2" },
-    { name = "MainHandSlot",      label = "Main Hand", mainHand = true },
-    { name = "SecondaryHandSlot", label = "Off Hand",  offHand = true },
+    { name = "MainHandSlot",      label = "Main Hand", mainHand = true, enchant = true },
+    { name = "SecondaryHandSlot", label = "Off Hand",  offHand = true, enchant = true },
     { name = "RangedSlot",        label = "Ranged/Relic" },
 }
+
+-- Where each kind of item can be worn. Only slots that can be told apart are listed: a one-hander
+-- goes in the main hand here, and shirts, tabards and bags are left out.
+local EQUIP_LOC_SLOTS = {
+    INVTYPE_HEAD = { "HeadSlot" }, INVTYPE_NECK = { "NeckSlot" }, INVTYPE_SHOULDER = { "ShoulderSlot" },
+    INVTYPE_CLOAK = { "BackSlot" }, INVTYPE_CHEST = { "ChestSlot" }, INVTYPE_ROBE = { "ChestSlot" },
+    INVTYPE_WRIST = { "WristSlot" }, INVTYPE_HAND = { "HandsSlot" }, INVTYPE_WAIST = { "WaistSlot" },
+    INVTYPE_LEGS = { "LegsSlot" }, INVTYPE_FEET = { "FeetSlot" },
+    INVTYPE_FINGER = { "Finger0Slot", "Finger1Slot" }, INVTYPE_TRINKET = { "Trinket0Slot", "Trinket1Slot" },
+    INVTYPE_WEAPON = { "MainHandSlot" }, INVTYPE_WEAPONMAINHAND = { "MainHandSlot" },
+    INVTYPE_2HWEAPON = { "MainHandSlot" },
+    INVTYPE_SHIELD = { "SecondaryHandSlot" }, INVTYPE_HOLDABLE = { "SecondaryHandSlot" },
+    INVTYPE_WEAPONOFFHAND = { "SecondaryHandSlot" },
+    INVTYPE_RANGED = { "RangedSlot" }, INVTYPE_RANGEDRIGHT = { "RangedSlot" },
+    INVTYPE_THROWN = { "RangedSlot" }, INVTYPE_RELIC = { "RangedSlot" },
+}
+local OFFHAND_LOCS = { INVTYPE_SHIELD = true, INVTYPE_HOLDABLE = true, INVTYPE_WEAPONOFFHAND = true }
+local NO_ENCHANT_LOCS = { INVTYPE_HOLDABLE = true } -- an item held in the off hand has nothing to enchant
 
 -- Stats shown first, in this order, with short names. Anything else the item
 -- has follows, sorted by its localized name. "plain" skips the plus sign and
@@ -92,6 +116,10 @@ local db
 local slots              -- resolved lazily: { label, id, emptyTexture, mainHand, offHand }
 local statCache = {}     -- item link -> finished stat line
 local scanTip
+local socketCache = {}   -- item ID -> sockets on the bare item
+local usableCache = {}   -- item link -> whether this character can use it
+local bagCache           -- gear found in the bags, kept until the bags change
+local bagDirty, bagPending = true, false
 local refreshQueued = false
 ns.hasPending = false    -- true while some item's data hasn't arrived yet
 
@@ -117,6 +145,8 @@ local function InitDB()
     db.minimapAngle = db.minimapAngle or DEFAULT_MINIMAP_ANGLE
     db.minimapHidden = db.minimapHidden == true
     db.scale = db.scale or 1
+    if db.warnings == nil then db.warnings = true end
+    if db.bagSuggestions == nil then db.bagSuggestions = true end
     ns.db = db
 end
 
@@ -131,6 +161,8 @@ function ns.GetSlots()
         local ok, id, emptyTexture = pcall(GetInventorySlotInfo, definition.name)
         if ok and type(id) == "number" then
             slots[#slots + 1] = {
+                name = definition.name,
+                enchant = definition.enchant,
                 label = definition.label,
                 id = id,
                 emptyTexture = emptyTexture,
@@ -259,16 +291,21 @@ local function TooltipLinesFromData(slot)
     return #texts > 0 and texts or nil
 end
 
-local function TooltipLinesFromScan(slot)
+local function ScanTip()
     if not scanTip then
-        scanTip = CreateFrame("GameTooltip", "RulZEquipmentTrackerScanTip", nil, "GameTooltipTemplate")
+        scanTip = CreateFrame("GameTooltip", SCAN_TIP_NAME, nil, "GameTooltipTemplate")
     end
+    return scanTip
+end
+
+local function TooltipLinesFromScan(slot)
+    ScanTip()
     scanTip:SetOwner(WorldFrame, "ANCHOR_NONE")
     scanTip:ClearLines()
     scanTip:SetInventoryItem("player", slot)
     local texts = {}
     for index = 1, scanTip:NumLines() do
-        local region = _G["RulZEquipmentTrackerScanTipTextLeft" .. index]
+        local region = _G[SCAN_TIP_NAME .. "TextLeft" .. index]
         local text = region and region:GetText()
         if not IsSecret(text) and type(text) == "string" then
             texts[#texts + 1] = StripColors(text)
@@ -329,11 +366,69 @@ local function StatLine(link, slot)
     return text, false
 end
 
+-- Enchants, sockets and durability ---------------------------------------------
+
+-- The enchant ID and the four gem IDs in an item link; 0 for none.
+local function LinkEnchantAndGems(link)
+    local enchant, g1, g2, g3, g4 = link:match("item:%d+:(%d*):(%d*):(%d*):(%d*):(%d*)")
+    return tonumber(enchant) or 0, { tonumber(g1) or 0, tonumber(g2) or 0, tonumber(g3) or 0, tonumber(g4) or 0 }
+end
+
+local function NeedsEnchant(slotInfo, link, quality)
+    if not slotInfo.enchant or type(quality) ~= "number" or quality < ENCHANT_MIN_QUALITY then
+        return false
+    end
+    if slotInfo.offHand and NO_ENCHANT_LOCS[EquipLocation(link)] then
+        return false
+    end
+    return (LinkEnchantAndGems(link)) == 0
+end
+
+-- Sockets the item has when bare. The link of a worn item can't say: the game lists only the
+-- sockets still empty, or none, depending on the client.
+local function TotalSockets(link)
+    local id = link:match("item:(%d+)")
+    if not id then return 0 end
+    if socketCache[id] then return socketCache[id] end
+    local stats = ReadStatTable("item:" .. id)
+    local total = 0
+    for key, value in pairs(stats) do
+        if type(key) == "string" and key:find("^EMPTY_SOCKET") and type(value) == "number" then
+            total = total + value
+        end
+    end
+    if next(stats) ~= nil then socketCache[id] = total end -- an empty answer may just be data still loading
+    return total
+end
+
+local function EmptySockets(link)
+    local total = TotalSockets(link)
+    if total == 0 then return 0 end
+    local _, gems = LinkEnchantAndGems(link)
+    local filled = 0
+    for _, gem in ipairs(gems) do
+        if gem ~= 0 then filled = filled + 1 end
+    end
+    return math.max(total - filled, 0)
+end
+
+-- { cur, max, pct } for a slot that wears out, nil for the rest.
+local function Durability(slotId)
+    if not GetInventoryItemDurability then return nil end
+    local ok, cur, max = pcall(GetInventoryItemDurability, slotId)
+    cur, max = Clean(cur), Clean(max)
+    if not ok or type(cur) ~= "number" or type(max) ~= "number" or max <= 0 then
+        return nil
+    end
+    return { cur = cur, max = max, pct = cur / max }
+end
+
 -- Reading the gear -------------------------------------------------------------
 
 local function ReadSlot(slotInfo, index)
     local row = {
-        index = index, label = slotInfo.label, slot = slotInfo.id, emptyTexture = slotInfo.emptyTexture,
+        index = index, label = slotInfo.label, slotName = slotInfo.name, slot = slotInfo.id,
+        emptyTexture = slotInfo.emptyTexture,
         mainHand = slotInfo.mainHand, offHand = slotInfo.offHand,
     }
     local link = GetInventoryItemLink("player", slotInfo.id)
@@ -357,10 +452,155 @@ local function ReadSlot(slotInfo, index)
     row.twoHand = slotInfo.mainHand and EquipLocation(link) == TWO_HAND_LOC
     local statLine, statsFinal = StatLine(link, slotInfo.id)
     row.stats = statLine
+    row.durability = Durability(slotInfo.id)
+    if db.warnings then
+        row.missingEnchant = NeedsEnchant(slotInfo, link, row.quality)
+        row.emptySockets = EmptySockets(link)
+    end
     if not name or not row.ilvl or not statsFinal then
         row.pending = true
     end
     return row
+end
+
+-- Better gear in the bags ----------------------------------------------------------
+-- A bag item is suggested for a slot when it fits there, this character can use it (no red text on
+-- its tooltip, which is how the game marks what you can't wear or wield, and not above your level)
+-- and its item level beats what is worn. Item level is the measure here, as everywhere in this window.
+
+local function BagFunctions()
+    local count = (C_Container and C_Container.GetContainerNumSlots) or GetContainerNumSlots
+    local getLink = (C_Container and C_Container.GetContainerItemLink) or GetContainerItemLink
+    return count, getLink
+end
+
+-- Everything in the bags that can be worn, with its item level. Also says whether any item's data
+-- hasn't arrived yet.
+local function ScanBags()
+    local found, pending = {}, false
+    local count, getLink = BagFunctions()
+    if not (count and getLink) then return found, false end
+    for bag = 0, NUM_BAG_SLOTS or 4 do
+        for slot = 1, count(bag) or 0 do
+            local link = getLink(bag, slot)
+            local loc = type(link) == "string" and not IsSecret(link) and EquipLocation(link)
+            if loc and EQUIP_LOC_SLOTS[loc] then
+                local name, _, _, baseLevel, required = FetchItemInfo(link)
+                local ilvl = ItemLevel(link, baseLevel)
+                if name and ilvl then
+                    found[#found + 1] = {
+                        link = link, loc = loc, ilvl = ilvl, bag = bag, slot = slot,
+                        required = type(Clean(required)) == "number" and required or 0,
+                    }
+                else
+                    pending = true
+                end
+            end
+        end
+    end
+    return found, pending
+end
+
+local function IsRed(region)
+    if not region or not region.GetText or not region.GetTextColor then return false end
+    local text = Clean(region:GetText())
+    if type(text) ~= "string" or text == "" then return false end
+    local r, g, b = region:GetTextColor()
+    r, g, b = Clean(r), Clean(g), Clean(b)
+    return type(r) == "number" and type(g) == "number" and type(b) == "number"
+        and r >= RED_MIN and g <= OTHER_MAX and b <= OTHER_MAX
+end
+
+-- Whether this character can use the item in a bag slot. Looked up once per link.
+local function CanUse(candidate)
+    local known = usableCache[candidate.link]
+    if known ~= nil then return known end
+    local tip = ScanTip()
+    tip:SetOwner(WorldFrame, "ANCHOR_NONE")
+    tip:ClearLines()
+    tip:SetBagItem(candidate.bag, candidate.slot)
+    local usable = true
+    for index = 1, tip:NumLines() do
+        if IsRed(_G[SCAN_TIP_NAME .. "TextLeft" .. index]) or IsRed(_G[SCAN_TIP_NAME .. "TextRight" .. index]) then
+            usable = false
+            break
+        end
+    end
+    usableCache[candidate.link] = usable
+    return usable
+end
+
+-- Can an item of this kind go in the hands as they are now? A two-hander needs both hands free of a
+-- shield, a one-hander can't replace a two-hander (that would be a different way of playing), and
+-- an off-hand item needs a main hand that isn't two-handed.
+local function FitsHands(loc, main, off)
+    if loc == "INVTYPE_2HWEAPON" then
+        return main ~= nil and (main.twoHand == true or (main.empty == true and not (off and off.link)))
+    elseif loc == "INVTYPE_WEAPON" or loc == "INVTYPE_WEAPONMAINHAND" then
+        return main ~= nil and not main.twoHand
+    elseif OFFHAND_LOCS[loc] then
+        return off ~= nil and not (main and main.twoHand)
+    end
+    return true
+end
+
+local function CurrentLevel(row)
+    if row.empty then return 0 end
+    return row.ilvl -- nil while the item is still loading
+end
+
+-- Sets row.bag = { link, ilvl, gain } on each slot that has a better item in the bags. Rings and
+-- trinkets share their candidates: the weaker slot gets the best one, and so on.
+local function AssignBagUpgrades(rows, candidates)
+    local byName = {}
+    for _, row in ipairs(rows) do
+        if row.slotName then byName[row.slotName] = row end
+    end
+    local playerLevel = Clean(UnitLevel("player"))
+    if type(playerLevel) ~= "number" then playerLevel = 0 end
+
+    local groups, order = {}, {}
+    for _, candidate in ipairs(candidates) do
+        local names = EQUIP_LOC_SLOTS[candidate.loc]
+        if candidate.required <= playerLevel and FitsHands(candidate.loc, byName.MainHandSlot, byName.SecondaryHandSlot) then
+            local group = groups[names[1]]
+            if not group then
+                group = { rows = {}, candidates = {} }
+                for _, name in ipairs(names) do
+                    if byName[name] then group.rows[#group.rows + 1] = byName[name] end
+                end
+                groups[names[1]] = group
+                order[#order + 1] = group
+            end
+            group.candidates[#group.candidates + 1] = candidate
+        end
+    end
+
+    for _, group in ipairs(order) do
+        table.sort(group.candidates, function(a, b)
+            if a.ilvl ~= b.ilvl then return a.ilvl > b.ilvl end
+            return a.bag * 1000 + a.slot < b.bag * 1000 + b.slot
+        end)
+        table.sort(group.rows, function(a, b)
+            local x, y = CurrentLevel(a) or math.huge, CurrentLevel(b) or math.huge
+            if x ~= y then return x < y end
+            return a.index < b.index
+        end)
+        local used = {}
+        for _, row in ipairs(group.rows) do
+            local current = CurrentLevel(row)
+            if current then
+                for position, candidate in ipairs(group.candidates) do
+                    if candidate.ilvl <= current then break end
+                    if not used[position] and CanUse(candidate) then
+                        used[position] = true
+                        row.bag = { link = candidate.link, ilvl = candidate.ilvl, gain = candidate.ilvl - current }
+                        break
+                    end
+                end
+            end
+        end
+    end
 end
 
 -- How the numbers are worked out:
@@ -430,9 +670,23 @@ function ns.GetGear()
         rows[index] = ReadSlot(slotInfo, index)
     end
     local summary = Analyse(rows)
-    local pending = false
+    if db.bagSuggestions then
+        if bagDirty or not bagCache then
+            bagCache, bagPending = ScanBags()
+            bagDirty = false
+        end
+        AssignBagUpgrades(rows, bagCache)
+    end
+    local pending = db.bagSuggestions and bagPending or false
+    summary.bagUpgrades, summary.warnings = 0, 0
     for _, row in ipairs(rows) do
         if row.pending then pending = true end
+        if row.bag then summary.bagUpgrades = summary.bagUpgrades + 1 end
+        if row.missingEnchant or (row.emptySockets or 0) > 0 then summary.warnings = summary.warnings + 1 end
+        local wear = row.durability
+        if wear and (not summary.lowestDurability or wear.pct < summary.lowestDurability.pct) then
+            summary.lowestDurability = { pct = wear.pct, label = row.label }
+        end
     end
     ns.hasPending = pending
 
@@ -445,6 +699,17 @@ function ns.GetGear()
         end)
     end
     return rows, summary
+end
+
+function ns.SetWarnings(on)
+    db.warnings = on and true or false
+    ns.Refresh()
+end
+
+function ns.SetBagSuggestions(on)
+    db.bagSuggestions = on and true or false
+    bagDirty = true
+    ns.Refresh()
 end
 
 function ns.SetSortMode(mode)
@@ -482,14 +747,25 @@ engine:SetScript("OnEvent", function(self, event, ...)
             self:RegisterEvent("PLAYER_ENTERING_WORLD")
             self:RegisterEvent("PLAYER_LEVEL_UP")
             self:RegisterEvent("GET_ITEM_INFO_RECEIVED")
+            -- Newer than the rest, so a client without one doesn't stop the addon loading.
+            pcall(self.RegisterEvent, self, "BAG_UPDATE_DELAYED")
+            pcall(self.RegisterEvent, self, "UPDATE_INVENTORY_DURABILITY")
             ns.CreateOptions() -- last, so a settings error can't stop the window
         end
     elseif event == "GET_ITEM_INFO_RECEIVED" then
         -- Fires for every item the game loads; only matters while we wait.
-        if ns.hasPending then ns.RequestRefresh() end
+        if ns.hasPending then
+            bagDirty = true
+            ns.RequestRefresh()
+        end
     else
         if event == "PLAYER_ENTERING_WORLD" then
             ns.EnsureCharacterButton()
+        elseif event == "BAG_UPDATE_DELAYED" then
+            bagDirty = true
+        elseif event == "PLAYER_LEVEL_UP" then
+            bagDirty = true
+            usableCache = {} -- what you can use changes with your level
         end
         ns.RequestRefresh()
     end
