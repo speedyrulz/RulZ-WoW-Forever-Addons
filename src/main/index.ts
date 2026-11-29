@@ -1,10 +1,11 @@
 import { spawn } from 'node:child_process'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, net, shell } from 'electron'
 import type { ChooseResult, WowState } from '@shared/types'
 import {
   addonsFolder,
+  catalogIds,
   installAddon,
   listAddons,
   openSettingsFolder,
@@ -12,6 +13,7 @@ import {
   updateAllAddons,
   type AddonPaths
 } from './addons'
+import { downloadAddon, fetchOnlineVersions, type OnlineEntry } from './online'
 import { launchGame, resolveForeverDir, scanForForever } from './wow'
 
 const TITLE = 'RulZ WoW Forever Addons'
@@ -69,7 +71,24 @@ function requireWowDir(): string {
 }
 
 function registerHandlers(paths: AddonPaths): void {
-  const addons = () => listAddons(paths, wowState.dir)
+  // Newer versions found on GitHub, filled in by "Check for updates".
+  let online = new Map<string, OnlineEntry>()
+  const onlineVersions = () => new Map([...online].map(([id, entry]) => [id, entry.version]))
+  const addons = () => listAddons(paths, wowState.dir, onlineVersions())
+
+  /** Installs the newest version known: the downloaded one if GitHub has a newer one, else the bundled copy. */
+  const installNewest = async (id: string): Promise<void> => {
+    const wowDir = requireWowDir()
+    const entry = online.get(id)
+    const view = (await addons()).find((addon) => addon.id === id)
+    if (!entry || view?.source !== 'online') return installAddon(paths, wowDir, id)
+    const workDir = join(app.getPath('userData'), 'downloads')
+    try {
+      await installAddon(paths, wowDir, id, await downloadAddon(net.fetch, entry, workDir))
+    } finally {
+      await rm(workDir, { recursive: true, force: true }).catch(() => undefined)
+    }
+  }
 
   ipcMain.handle('wow:state', async () => {
     await initialScan
@@ -106,12 +125,19 @@ function registerHandlers(paths: AddonPaths): void {
     )
   )
   ipcMain.handle('addons:list', addons)
+  ipcMain.handle('updates:check', async () => {
+    const known = new Set(await catalogIds(paths))
+    const entries = await fetchOnlineVersions(net.fetch)
+    online = new Map(entries.filter((entry) => known.has(entry.id)).map((entry) => [entry.id, entry]))
+    return addons()
+  })
   ipcMain.handle('addons:install', async (_event, id: string) => {
-    await installAddon(paths, requireWowDir(), id)
+    requireWowDir()
+    await installNewest(id)
     return addons()
   })
   ipcMain.handle('addons:updateAll', async () => {
-    const outcome = await updateAllAddons(paths, requireWowDir())
+    const outcome = await updateAllAddons(paths, requireWowDir(), onlineVersions(), installNewest)
     return { ...outcome, addons: await addons() }
   })
   ipcMain.handle('addons:uninstall', async (_event, id: string) => {

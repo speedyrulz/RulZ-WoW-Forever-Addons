@@ -67,11 +67,27 @@ async function readIcon(path: string): Promise<string> {
   return icon
 }
 
-export async function listAddons(paths: AddonPaths, wowDir: string | null): Promise<AddonView[]> {
+/** The ids of every addon the installer knows. */
+export async function catalogIds(paths: AddonPaths): Promise<string[]> {
+  return (await readCatalog(paths)).map((entry) => entry.id)
+}
+
+/**
+ * `online` holds newer versions found on GitHub. One that is newer than the bundled copy
+ * becomes the addon's version, and installing it downloads it.
+ */
+export async function listAddons(
+  paths: AddonPaths,
+  wowDir: string | null,
+  online: ReadonlyMap<string, string> = new Map()
+): Promise<AddonView[]> {
   const catalog = await readCatalog(paths)
   return Promise.all(
     catalog.map(async (entry) => {
-      const version = (await readVersion(join(paths.addonsDir, entry.id), entry.id)) ?? '0'
+      const bundledVersion = (await readVersion(join(paths.addonsDir, entry.id), entry.id)) ?? '0'
+      const onlineVersion = online.get(entry.id)
+      const fromOnline = onlineVersion !== undefined && compareVersions(onlineVersion, bundledVersion) > 0
+      const version = fromOnline ? onlineVersion : bundledVersion
       const icon = await readIcon(join(paths.catalogDir, 'icons', `${entry.id}.png`))
       const installedVersion = wowDir ? await readVersion(join(addonsFolder(wowDir), entry.id), entry.id) : null
       return {
@@ -79,7 +95,8 @@ export async function listAddons(paths: AddonPaths, wowDir: string | null): Prom
         version,
         icon,
         status: addonStatus(version, installedVersion),
-        installedVersion
+        installedVersion,
+        source: fromOnline ? 'online' : 'bundled'
       }
     })
   )
@@ -104,7 +121,13 @@ function friendlyError(error: unknown): Error {
  * comes back if the swap fails, so a failed install never loses the addon.
  * Saved settings live under WTF, so they aren't touched.
  */
-export async function installAddon(paths: AddonPaths, wowDir: string, id: string): Promise<void> {
+export async function installAddon(
+  paths: AddonPaths,
+  wowDir: string,
+  id: string,
+  /** Where the addon's files are copied from; the bundled copy unless it was downloaded. */
+  sourceDir: string = join(paths.addonsDir, id)
+): Promise<void> {
   await requireCatalogId(paths, id)
   const folder = addonsFolder(wowDir)
   const target = join(folder, id)
@@ -114,7 +137,7 @@ export async function installAddon(paths: AddonPaths, wowDir: string, id: string
     await mkdir(folder, { recursive: true })
     await rm(incoming, { recursive: true, force: true })
     await rm(previous, { recursive: true, force: true })
-    await cp(join(paths.addonsDir, id), incoming, { recursive: true })
+    await cp(sourceDir, incoming, { recursive: true })
     await rename(target, previous).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== 'ENOENT') throw error
     })
@@ -163,13 +186,21 @@ export async function openSettingsFolder(wowDir: string, open: (path: string) =>
   if (error) throw new Error(error)
 }
 
-/** Installs every addon that has a newer version. One failing doesn't stop the rest. */
-export async function updateAllAddons(paths: AddonPaths, wowDir: string): Promise<UpdateOutcome> {
-  const outdated = (await listAddons(paths, wowDir)).filter((addon) => addon.status === 'update-available')
+/**
+ * Installs every addon that has a newer version. One failing doesn't stop the rest.
+ * `install` defaults to the bundled copy; the app passes one that downloads online versions.
+ */
+export async function updateAllAddons(
+  paths: AddonPaths,
+  wowDir: string,
+  online: ReadonlyMap<string, string> = new Map(),
+  install: (id: string) => Promise<void> = (id) => installAddon(paths, wowDir, id)
+): Promise<UpdateOutcome> {
+  const outdated = (await listAddons(paths, wowDir, online)).filter((addon) => addon.status === 'update-available')
   const outcome: UpdateOutcome = { updated: [], failed: [] }
   for (const addon of outdated) {
     try {
-      await installAddon(paths, wowDir, addon.id)
+      await install(addon.id)
       outcome.updated.push(addon.id)
     } catch (error) {
       outcome.failed.push({ id: addon.id, message: error instanceof Error ? error.message : String(error) })

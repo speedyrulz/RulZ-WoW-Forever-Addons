@@ -17,6 +17,8 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
       - run: npm test
+      - name: The addons pack for online updates
+        run: node scripts/pack-addons.mts packed-addons
 
   lua:
     runs-on: ubuntu-latest

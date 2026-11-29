@@ -49,6 +49,8 @@ jobs:
           }
           npm version $version --no-git-tag-version --allow-same-version
           "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Pack the addons for online updates
+        run: node scripts/pack-addons.mts release-assets
       - name: Build installer
         run: npm run build:win -- --publish never
         env:
@@ -58,5 +60,7 @@ jobs:
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: v${{ steps.version.outputs.version }}
-          files: dist/*.exe
+          files: |
+            dist/*.exe
+            release-assets/*
           generate_release_notes: true

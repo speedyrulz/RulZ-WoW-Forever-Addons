@@ -36,8 +36,11 @@ export function AddonCard({
   onUninstall: () => void
 }) {
   const installed = addon.status !== 'not-installed'
+  const online = addon.source === 'online' ? ' (from GitHub)' : ''
   const version =
-    addon.status === 'update-available' ? `Version ${addon.installedVersion} → ${addon.version}` : `Version ${addon.version}`
+    addon.status === 'update-available'
+      ? `Version ${addon.installedVersion} → ${addon.version}${online}`
+      : `Version ${addon.version}${online}`
 
   return (
     <article className="rounded-xl border border-border bg-panel p-5">

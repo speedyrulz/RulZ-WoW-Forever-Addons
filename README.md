@@ -25,6 +25,11 @@ Full guides for each addon are on the [wiki](https://github.com/speedyrulz/RulZ-
 3. Press **Install** on the addon you want.
 4. If WoW is open, close it and start it again.
 
+**Check for updates** looks on GitHub for addon versions newer than the ones bundled in the installer, so you
+don't need a new installer to get an addon fix. It only runs when you press it. Each download is checked against the
+size and SHA-256 hash listed in the release and may only write inside its own addon folder, and the new copy is
+swapped in the same safe way as a normal install.
+
 **Update** appears when the installer has a newer version than the one in your game. **Uninstall** moves the addon to
 the Recycle Bin. Installing, updating and uninstalling all leave your saved addon data alone, because the game stores
 it under `WTF`.
@@ -52,6 +57,7 @@ run.bat
 | `luacheck addons` | Lint the addons' Lua (needs [luacheck](https://github.com/lunarmodules/luacheck)) |
 | `lua5.1 tests/lua/run.lua` | Run the addon tests (needs Lua 5.1; run from the repository root) |
 | `npm run build:win` | Build the installer `.exe` into `dist` |
+| `node scripts/pack-addons.mts <folder>` | Pack the addons into zips and a manifest, as the release does for online updates |
 
 ## Adding an addon
 
