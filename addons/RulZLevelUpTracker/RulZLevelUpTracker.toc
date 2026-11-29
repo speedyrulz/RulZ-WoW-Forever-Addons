@@ -2,7 +2,7 @@
 ## Title: |cffed0a14RulZ|r Level Up Tracker
 ## Notes: Estimates the time to your next level from the rate you earn XP.
 ## Author: RulZ
-## Version: 1.2.2
+## Version: 1.2.3
 ## IconTexture: Interface\AddOns\RulZLevelUpTracker\Media\RulZIcon
 ## SavedVariablesPerCharacter: RulZLevelUpTrackerCharDB
 

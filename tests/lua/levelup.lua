@@ -4,13 +4,25 @@ local describe, it, eq, truthy, near = H.describe, H.it, H.eq, H.truthy, H.near
 
 -- Starts the addon with a character at `level`, `xp` of `max`, as after a login.
 local function Start(level, xp, max)
-    local state = { level = level, xp = xp, max = max, rested = 0, afk = false, clock = 1700000000 }
+    local state = {
+        level = level, xp = xp, max = max, rested = 0, afk = false, clock = 1700000000,
+        class = "WARRIOR", pet = nil, -- pet = { name, level, xp, max } while one is out
+    }
     local ns, env = H.NewAddon("RulZLevelUpTracker", { "Core.lua", "Pet.lua" }, {
         UnitXP = function() return state.xp end,
         UnitXPMax = function() return state.max end,
-        UnitLevel = function() return state.level end,
+        UnitLevel = function(unit)
+            if unit == "pet" then return state.pet and state.pet.level end
+            return state.level
+        end,
+        UnitExists = function(unit) return unit == "pet" and state.pet ~= nil end,
+        UnitName = function(unit) return unit == "pet" and state.pet and state.pet.name or "Player" end,
+        GetPetExperience = function()
+            if state.pet then return state.pet.xp, state.pet.max end
+        end,
+        UNKNOWNOBJECT = "Unknown",
         UnitIsAFK = function() return state.afk end,
-        UnitClass = function() return "Warrior", "WARRIOR" end,
+        UnitClass = function() return state.class, state.class end,
         GetXPExhaustion = function() return state.rested > 0 and state.rested or nil end,
         GetMaxPlayerLevel = function() return 60 end,
         RequestTimePlayed = function() end,
@@ -139,6 +151,73 @@ describe("a reward that passes several levels", function()
         fire("PLAYER_XP_UPDATE", "player")
         eq(#history, 1)
         eq((ns.GetStats("session")), 110)
+    end)
+end)
+
+describe("hunter pets", function()
+    local function Hunter()
+        local ns, state, fire, tick = Start(40, 0, 100000)
+        state.class = "HUNTER"
+        return ns, state, fire, tick
+    end
+    local function Pets(ns)
+        local names = {}
+        for key in pairs(ns.db.pets) do names[#names + 1] = key end
+        table.sort(names)
+        return table.concat(names, ",")
+    end
+
+    it("tracks a pet by name and counts its XP", function()
+        local ns, state, _, tick = Hunter()
+        state.pet = { name = "Wolf", level = 20, xp = 100, max = 5000 }
+        tick(1)
+        state.pet.xp = 400
+        tick(1)
+        eq(Pets(ns), "Wolf")
+        eq((ns.GetStats("session", ns.db.pets.Wolf)), 300)
+    end)
+    it("keeps a same-named pet of a lower level apart", function()
+        local ns, state, _, tick = Hunter()
+        state.pet = { name = "Wolf", level = 20, xp = 100, max = 5000 }
+        tick(1)
+        state.pet = { name = "Wolf", level = 5, xp = 10, max = 1000 }
+        tick(1)
+        eq(Pets(ns), "Wolf,Wolf#2")
+        eq(ns.db.pets["Wolf#2"].currentLevel.level, 5)
+        eq(ns.db.pets.Wolf.currentLevel.level, 20, "the first pet is untouched")
+    end)
+    it("goes back to the right tracker when a pet is summoned again", function()
+        local ns, state, _, tick = Hunter()
+        state.pet = { name = "Wolf", level = 20, xp = 100, max = 5000 }
+        tick(1)
+        state.pet = { name = "Wolf", level = 5, xp = 10, max = 1000 }
+        tick(1)
+        state.pet = nil
+        tick(1)
+        state.pet = { name = "Wolf", level = 20, xp = 100, max = 5000 }
+        tick(1)
+        state.pet = nil
+        tick(1)
+        state.pet = { name = "Wolf", level = 6, xp = 10, max = 1000 }
+        tick(1)
+        eq(Pets(ns), "Wolf,Wolf#2", "no third tracker")
+        eq(ns.db.pets["Wolf#2"].currentLevel.level, 6)
+    end)
+    it("keeps one tracker for a pet that levels up", function()
+        local ns, state, _, tick = Hunter()
+        state.pet = { name = "Wolf", level = 20, xp = 4900, max = 5000 }
+        tick(1)
+        state.pet = { name = "Wolf", level = 21, xp = 100, max = 5200 }
+        tick(1)
+        eq(Pets(ns), "Wolf")
+        eq(ns.db.pets.Wolf.currentLevel.level, 21)
+        eq((ns.GetStats("session", ns.db.pets.Wolf)), 200, "100 to finish the level plus 100")
+    end)
+    it("does not track pets for other classes", function()
+        local ns, state, _, tick = Start(40, 0, 100000)
+        state.pet = { name = "Imp", level = 20, xp = 100, max = 5000 }
+        tick(1)
+        eq(next(ns.db.pets), nil)
     end)
 end)
 

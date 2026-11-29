@@ -51,17 +51,28 @@ async function readCatalog(paths: AddonPaths): Promise<CatalogEntry[]> {
   return JSON.parse(await readFile(join(paths.catalogDir, 'addons.json'), 'utf8')) as CatalogEntry[]
 }
 
+// The icons are bundled with the app and never change while it runs, so each is read once.
+const iconCache = new Map<string, string>()
+
+async function readIcon(path: string): Promise<string> {
+  const cached = iconCache.get(path)
+  if (cached) return cached
+  const icon = `data:image/png;base64,${(await readFile(path)).toString('base64')}`
+  iconCache.set(path, icon)
+  return icon
+}
+
 export async function listAddons(paths: AddonPaths, wowDir: string | null): Promise<AddonView[]> {
   const catalog = await readCatalog(paths)
   return Promise.all(
     catalog.map(async (entry) => {
       const version = (await readVersion(join(paths.addonsDir, entry.id), entry.id)) ?? '0'
-      const icon = await readFile(join(paths.catalogDir, 'icons', `${entry.id}.png`))
+      const icon = await readIcon(join(paths.catalogDir, 'icons', `${entry.id}.png`))
       const installedVersion = wowDir ? await readVersion(join(addonsFolder(wowDir), entry.id), entry.id) : null
       return {
         ...entry,
         version,
-        icon: `data:image/png;base64,${icon.toString('base64')}`,
+        icon,
         status: addonStatus(version, installedVersion),
         installedVersion
       }
