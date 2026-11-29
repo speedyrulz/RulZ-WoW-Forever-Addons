@@ -7,9 +7,12 @@ const api: InstallerApi = {
   chooseFolder: () => ipcRenderer.invoke('wow:choose'),
   selectFolder: (dir) => ipcRenderer.invoke('wow:select', dir),
   openAddonsFolder: () => ipcRenderer.invoke('wow:openAddons'),
+  openSettingsFolder: () => ipcRenderer.invoke('wow:openSettings'),
+  launchGame: () => ipcRenderer.invoke('wow:launch'),
   listAddons: () => ipcRenderer.invoke('addons:list'),
   install: (id) => ipcRenderer.invoke('addons:install', id),
-  uninstall: (id) => ipcRenderer.invoke('addons:uninstall', id)
+  uninstall: (id) => ipcRenderer.invoke('addons:uninstall', id),
+  updateAll: () => ipcRenderer.invoke('addons:updateAll')
 }
 
 contextBridge.exposeInMainWorld('installer', api)

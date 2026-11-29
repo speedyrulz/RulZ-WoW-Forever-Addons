@@ -30,13 +30,27 @@ export interface ChooseResult {
   error?: string
 }
 
+export interface UpdateOutcome {
+  /** Ids of the addons that were updated. */
+  updated: string[]
+  /** Addons that could not be updated, with why. The others still were. */
+  failed: { id: string; message: string }[]
+}
+
+export interface UpdateAllResult extends UpdateOutcome {
+  addons: AddonView[]
+}
+
 export interface InstallerApi {
   wowState(): Promise<WowState>
   scan(): Promise<WowState>
   chooseFolder(): Promise<ChooseResult>
   selectFolder(dir: string): Promise<ChooseResult>
   openAddonsFolder(): Promise<void>
+  openSettingsFolder(): Promise<void>
+  launchGame(): Promise<void>
   listAddons(): Promise<AddonView[]>
   install(id: string): Promise<AddonView[]>
   uninstall(id: string): Promise<AddonView[]>
+  updateAll(): Promise<UpdateAllResult>
 }

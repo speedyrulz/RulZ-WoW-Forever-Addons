@@ -20,7 +20,7 @@ const COMMON_FOLDERS = [
   ['Program Files (x86)', 'Battle.net', 'Games']
 ]
 
-async function exists(path: string): Promise<boolean> {
+export async function exists(path: string): Promise<boolean> {
   try {
     await access(path)
     return true
@@ -105,4 +105,11 @@ export async function scanForForever(extraPaths: string[] = []): Promise<string[
     if (dir && !unique.has(dir.toLowerCase())) unique.set(dir.toLowerCase(), dir)
   }
   return [...unique.values()]
+}
+
+/** Starts the game's program. `start` resolves once the program is running and rejects if it can't be. */
+export async function launchGame(dir: string, start: (exe: string, cwd: string) => Promise<void>): Promise<void> {
+  const exe = join(dir, 'Wow.exe')
+  if (!(await exists(exe))) throw new Error("Couldn't find Wow.exe in the selected folder.")
+  await start(exe, dir)
 }

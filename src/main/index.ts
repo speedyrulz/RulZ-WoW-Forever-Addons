@@ -1,9 +1,18 @@
+import { spawn } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import type { ChooseResult, WowState } from '@shared/types'
-import { addonsFolder, installAddon, listAddons, uninstallAddon, type AddonPaths } from './addons'
-import { resolveForeverDir, scanForForever } from './wow'
+import {
+  addonsFolder,
+  installAddon,
+  listAddons,
+  openSettingsFolder,
+  uninstallAddon,
+  updateAllAddons,
+  type AddonPaths
+} from './addons'
+import { launchGame, resolveForeverDir, scanForForever } from './wow'
 
 const TITLE = 'RulZ WoW Forever Addons'
 const WINDOW_BACKGROUND = '#050505'
@@ -81,10 +90,29 @@ function registerHandlers(paths: AddonPaths): void {
     const error = await shell.openPath(addonsFolder(requireWowDir()))
     if (error) throw new Error(error)
   })
+  ipcMain.handle('wow:openSettings', () => openSettingsFolder(requireWowDir(), (path) => shell.openPath(path)))
+  ipcMain.handle('wow:launch', () =>
+    launchGame(
+      requireWowDir(),
+      (exe, cwd) =>
+        new Promise<void>((resolve, reject) => {
+          const child = spawn(exe, [], { cwd, detached: true, stdio: 'ignore' })
+          child.once('error', reject)
+          child.once('spawn', () => {
+            child.unref()
+            resolve()
+          })
+        })
+    )
+  )
   ipcMain.handle('addons:list', addons)
   ipcMain.handle('addons:install', async (_event, id: string) => {
     await installAddon(paths, requireWowDir(), id)
     return addons()
+  })
+  ipcMain.handle('addons:updateAll', async () => {
+    const outcome = await updateAllAddons(paths, requireWowDir())
+    return { ...outcome, addons: await addons() }
   })
   ipcMain.handle('addons:uninstall', async (_event, id: string) => {
     await uninstallAddon(paths, requireWowDir(), id, (path) => shell.trashItem(path))
