@@ -15,9 +15,9 @@ local TRACK_COLOR = { 0.1, 0.02, 0.02, 0.9 }
 local TAB_DIM_ALPHA = 0.62
 
 local PANEL_WIDTH = 240
-local PANEL_HEIGHT = 212
+local PANEL_HEIGHT = 226
 local PET_SECTION_HEIGHT = 50 -- added to the panel for hunters
-local PET_SECTION_TOP = -177
+local PET_SECTION_TOP = -191
 local COMPACT_WIDTH = 210
 local COMPACT_HEIGHT = 28
 local MIN_SCALE_PERCENT = 70
@@ -77,6 +77,13 @@ end
 local function LevelSummary(entry)
     return string.format("%s at %s XP per hour", FormatTime(entry.seconds),
         Commas(entry.xp / entry.seconds * 3600))
+end
+
+-- "+8%" in green or "-12%" in red: the pace against the last finished levels.
+local function PaceText(fraction)
+    local percent = math.floor(fraction * 100 + 0.5)
+    local color = percent >= 0 and "|cff33cc33" or "|cffe64d4d"
+    return string.format(" %s%+d%%|r", color, percent)
 end
 
 local function NewText(parent, fontObject)
@@ -185,7 +192,7 @@ end
 
 local function CreateRows()
     rows = {}
-    local labels = { "XP per hour", "XP earned", "Time tracked", "Rested XP", "Kills left", "Quests left" }
+    local labels = { "XP per hour", "XP earned", "Time tracked", "Rested XP", "Kills left", "Quests left", "Time to max" }
     for index, label in ipairs(labels) do
         rows[index] = NewRow(label, -91 - (index - 1) * 14)
     end
@@ -451,7 +458,8 @@ function ns.Refresh()
     bar:SetValue(atMax and max or cur)
     restedBar:SetMinMaxValues(0, math.max(max, 1))
     restedBar:SetValue(atMax and 0 or math.min(cur + rested, max))
-    rows[1]:SetText(perSecond and Commas(perSecond * 3600) or "-")
+    local paceChange = ns.GetPaceComparison(ns.db.mode)
+    rows[1]:SetText(perSecond and (Commas(perSecond * 3600) .. (paceChange and PaceText(paceChange) or "")) or "-")
     rows[2]:SetText(Commas(xp))
     rows[3]:SetText(FormatTime(seconds) .. (ns.IsPaused() and " (AFK)" or ""))
     rows[4]:SetText(rested > 0 and Commas(rested) or "-")
@@ -462,6 +470,7 @@ function ns.Refresh()
         barText:SetText(ns.db.compact and "Max level" or "")
         rows[5]:SetText("-")
         rows[6]:SetText("-")
+        rows[7]:SetText("-")
         return
     end
 
@@ -477,6 +486,8 @@ function ns.Refresh()
     etaValue:SetText(secondsLeft and FormatTime(secondsLeft) or "Gathering data")
     rows[5]:SetText("~" .. Commas(killsLeft))
     rows[6]:SetText("~" .. Commas(questsLeft))
+    local secondsToMax = ns.GetMaxLevelEstimate(ns.db.mode)
+    rows[7]:SetText(secondsToMax and FormatTime(secondsToMax) or "-")
     if secondsLeft then
         etaLabel:SetText(string.format("%s: level %d at %s", ModeLabel(), level + 1, FinishTime(secondsLeft)))
     else
@@ -490,6 +501,42 @@ function ns.AnnounceLevel(entry)
             PREFIX, entry.level + 1, entry.level))
     else
         print(string.format("%sLevel %d reached in %s.", PREFIX, entry.level + 1, LevelSummary(entry)))
+    end
+end
+
+local function ShowMaxLevel()
+    local seconds = ns.GetMaxLevelEstimate(ns.db.mode)
+    if select(4, ns.GetProgress()) then
+        print(PREFIX .. "you are at the level cap.")
+    elseif seconds then
+        print(string.format("%sAbout %s of play time to the level cap, going by your %s pace. This is a rough figure: "
+            .. "it assumes you keep playing the same way.", PREFIX, FormatTime(seconds), ModeLabel():lower()))
+    else
+        print(PREFIX .. "not enough data yet. Keep playing for a minute or two.")
+    end
+end
+
+local function ShowPace()
+    local change, levels = ns.GetPaceComparison(ns.db.mode)
+    if change then
+        print(string.format("%sYour %s pace is %d%% %s than your last %d finished levels (adjusted for level).", PREFIX,
+            ModeLabel():lower(), math.abs(math.floor(change * 100 + 0.5)), change >= 0 and "faster" or "slower", levels))
+    else
+        print(PREFIX .. "no comparison yet. It needs a pace for this mode and at least 2 finished levels.")
+    end
+end
+
+local function ShowSources()
+    local kills, quest, explore, seconds = ns.GetSourceStats(ns.db.mode)
+    local total = kills + quest + explore
+    if total <= 0 then
+        print(PREFIX .. "no XP tracked yet in this mode.")
+        return
+    end
+    print(string.format("%sXP by source (%s):", PREFIX, ModeLabel()))
+    for _, line in ipairs({ { "Kills and other", kills }, { "Quests", quest }, { "Exploration", explore } }) do
+        local rate = seconds >= 60 and (Commas(line[2] / seconds * 3600) .. " per hour") or "no rate yet"
+        print(string.format("  %s: %s XP (%d%%), %s", line[1], Commas(line[2]), math.floor(line[2] / total * 100 + 0.5), rate))
     end
 end
 
@@ -534,10 +581,16 @@ SlashCmdList["RULZLEVELUPTRACKER"] = function(input)
         print(PREFIX .. "reset the selected tracking mode.")
     elseif command == "history" then
         ShowHistory()
+    elseif command == "max" then
+        ShowMaxLevel()
+    elseif command == "pace" then
+        ShowPace()
+    elseif command == "sources" then
+        ShowSources()
     elseif command == "hour" or command == "session" or command == "level" or command == "alltime" then
         ns.SetMode(command)
     else
         print(PREFIX .. "/rulz, /rulz hour, /rulz session, /rulz level, /rulz alltime, /rulz history, "
-            .. "/rulz compact, /rulz lock, /rulz scale 70-150, /rulz config, /rulz reset")
+            .. "/rulz max, /rulz pace, /rulz sources, /rulz compact, /rulz lock, /rulz scale 70-150, /rulz config, /rulz reset")
     end
 end
