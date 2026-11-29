@@ -42,6 +42,9 @@
       "Also records prices while you browse and search",
       "Search saved items and sort them by name, price or last seen",
       "A chart of the last 30 days for each item",
+      "A margin column showing how far market sits above the lowest buyout, and the vendor price against market",
+      "Price alerts that tell you once when an item drops below your price (/rah alert)",
+      "The auction value of your bags (/rah bags), and a copy-and-paste CSV export of saved prices (/rah export)",
       "Prices are shared by all your characters of the same realm and faction"
     ]
   }
