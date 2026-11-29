@@ -12,6 +12,7 @@ local BORDER_COLOR = { 0.62, 0.1, 0.1, 1 }
 local ACCENT_COLOR = { 0.929, 0, 0.051 }        -- accent #ed000d
 local ACCENT_TEXT_COLOR = { 1, 0.42, 0.447 }    -- accent-text #ff6b72
 local OK_COLOR = { 0.29, 0.871, 0.502 }         -- ok #4ade80
+local WARN_COLOR = { 1, 0.82, 0 }
 local NEAR_COLOR = { 0.92, 0.92, 0.92 }
 local DIM_COLOR = { 0.62, 0.62, 0.62 }
 local STAT_COLOR = { 0.82, 0.82, 0.82 }
@@ -24,7 +25,7 @@ local LINE_ALPHA = 0.06
 local LOW_RATIO = 0.85
 local HIGH_RATIO = 1.10
 
-local PANEL_WIDTH = 480
+local PANEL_WIDTH = 620
 local SIDE_MARGIN = 12
 local ROW_WIDTH = PANEL_WIDTH - SIDE_MARGIN * 2
 local ROW_HEIGHT = 30
@@ -34,6 +35,7 @@ local ICON_SIZE = 26
 local TEXT_LEFT = ICON_SIZE + 14
 local SLOT_LABEL_WIDTH = 62
 local LEVEL_WIDTH = 116
+local ALERT_WIDTH = 170
 local MIN_SCALE_PERCENT = 70
 local MAX_SCALE_PERCENT = 130
 local PREFIX = "|cffed0a14RulZ:|r "
@@ -44,7 +46,7 @@ local CHARACTER_BUTTON_RIGHT = -62 -- keeps clear of the game's close button
 ns.MIN_SCALE_PERCENT = MIN_SCALE_PERCENT
 ns.MAX_SCALE_PERCENT = MAX_SCALE_PERCENT
 
-local frame, avgText, emptyText, minimapButton, characterButton, characterHooked
+local frame, avgText, emptyText, statusText, minimapButton, characterButton, characterHooked
 local rows, tabs = {}, {}
 
 local function NewText(parent, fontObject)
@@ -105,6 +107,17 @@ local function ShowSlotTooltip(button)
     if not hasItem then
         GameTooltip:SetText(row.label)
     end
+    if row.bag then
+        GameTooltip:AddLine(string.format("Better in your bags: %s (+%d item level)", row.bag.link, row.bag.gain),
+            OK_COLOR[1], OK_COLOR[2], OK_COLOR[3])
+    end
+    if row.missingEnchant then
+        GameTooltip:AddLine("No enchant", WARN_COLOR[1], WARN_COLOR[2], WARN_COLOR[3])
+    end
+    if (row.emptySockets or 0) > 0 then
+        GameTooltip:AddLine(row.emptySockets == 1 and "1 empty socket" or (row.emptySockets .. " empty sockets"),
+            WARN_COLOR[1], WARN_COLOR[2], WARN_COLOR[3])
+    end
     GameTooltip:Show()
 end
 
@@ -158,7 +171,7 @@ local function CreateRow(index)
     local nameLeft = TEXT_LEFT + 4 + SLOT_LABEL_WIDTH + 4
     row.name = NewText(row, "GameFontNormalSmall")
     row.name:SetPoint("TOPLEFT", nameLeft, -4)
-    row.name:SetWidth(ROW_WIDTH - nameLeft - LEVEL_WIDTH - 8)
+    row.name:SetWidth(ROW_WIDTH - nameLeft - LEVEL_WIDTH - ALERT_WIDTH - 12)
     row.name:SetJustifyH("LEFT")
     row.name:SetWordWrap(false)
 
@@ -174,6 +187,13 @@ local function CreateRow(index)
     row.level:SetWidth(LEVEL_WIDTH)
     row.level:SetJustifyH("RIGHT")
     row.level:SetWordWrap(false)
+
+    -- Short notes about the slot: a better item in the bags, worn-out gear, a missing enchant or gem.
+    row.alerts = NewText(row, "GameFontNormalSmall")
+    row.alerts:SetPoint("TOPRIGHT", -6 - LEVEL_WIDTH - 4, -4)
+    row.alerts:SetWidth(ALERT_WIDTH)
+    row.alerts:SetJustifyH("RIGHT")
+    row.alerts:SetWordWrap(false)
 
     row.upgrade = NewText(row, "GameFontNormalSmall")
     row.upgrade:SetPoint("BOTTOMRIGHT", -6, 4)
@@ -207,7 +227,36 @@ local function LevelText(data, average)
     return text
 end
 
+local function Colored(color, text)
+    return string.format("|cff%s%s|r", Hex(color), text)
+end
+
+-- The short notes for a slot, most useful first.
+local function AlertsText(data)
+    local parts = {}
+    if data.bag then
+        parts[#parts + 1] = Colored(OK_COLOR, string.format("Bag +%d", math.floor(data.bag.gain + 0.5)))
+    end
+    local wear = data.durability
+    if wear and wear.pct <= ns.LOW_DURABILITY then
+        parts[#parts + 1] = Colored(ACCENT_TEXT_COLOR,
+            wear.cur <= 0 and "Broken" or string.format("Dur %d%%", math.floor(wear.pct * 100 + 0.5)))
+    end
+    if data.missingEnchant then
+        parts[#parts + 1] = Colored(WARN_COLOR, "No enchant")
+    end
+    local sockets = data.emptySockets or 0
+    if sockets > 0 then
+        parts[#parts + 1] = Colored(WARN_COLOR, sockets == 1 and "Empty socket" or (sockets .. " empty sockets"))
+    end
+    return table.concat(parts, "  ")
+end
+
 local function ApplyRow(row, data, average)
+    row.bag = data.bag
+    row.missingEnchant = data.missingEnchant
+    row.emptySockets = data.emptySockets
+    row.alerts:SetText(AlertsText(data))
     row.slot = data.slot
     row.label = data.label
     row.link = data.link
@@ -256,6 +305,21 @@ local function RefreshTabs()
     end
 end
 
+-- "Lowest durability 18% (Chest)  Bag upgrades 3", for whatever applies.
+local function StatusLine(summary)
+    local parts = {}
+    local wear = summary.lowestDurability
+    if wear then
+        local color = wear.pct <= ns.LOW_DURABILITY and ACCENT_TEXT_COLOR or NEAR_COLOR
+        parts[#parts + 1] = string.format("Lowest durability %s (%s)",
+            Colored(color, math.floor(wear.pct * 100 + 0.5) .. "%"), wear.label)
+    end
+    if summary.bagUpgrades > 0 then
+        parts[#parts + 1] = string.format("Bag upgrades %s", Colored(OK_COLOR, summary.bagUpgrades))
+    end
+    return table.concat(parts, "  ")
+end
+
 function ns.Refresh()
     if not frame or not frame:IsShown() then return end
 
@@ -272,6 +336,7 @@ function ns.Refresh()
     end
     emptyText:SetText(string.format("Empty slots  |cff%s%d|r",
         Hex(summary.emptyCount > 0 and ACCENT_TEXT_COLOR or NEAR_COLOR), summary.emptyCount))
+    statusText:SetText(StatusLine(summary))
 end
 
 -- Window ---------------------------------------------------------------------
@@ -298,6 +363,12 @@ local function CreateHeader()
     emptyText = NewText(frame, "GameFontNormal")
     emptyText:SetPoint("TOPRIGHT", -14, -35)
     emptyText:SetJustifyH("RIGHT")
+
+    statusText = NewText(frame, "GameFontNormalSmall")
+    statusText:SetPoint("TOP", 0, -37)
+    statusText:SetWidth(280)
+    statusText:SetJustifyH("CENTER")
+    statusText:SetWordWrap(false)
 end
 
 local function CreateFooter()
@@ -490,6 +561,41 @@ local function ResetPosition()
     print(PREFIX .. "window moved back to its starting place.")
 end
 
+-- /rgear bags: the better items found in the bags, slot by slot.
+local function ShowBags()
+    if not ns.db.bagSuggestions then
+        print(PREFIX .. "bag suggestions are turned off in the settings (/rgear config).")
+        return
+    end
+    local found = 0
+    for _, row in ipairs((ns.GetGear())) do
+        if row.bag then
+            found = found + 1
+            print(string.format("%s%s: %s (+%d item level)", PREFIX, row.label, row.bag.link, row.bag.gain))
+        end
+    end
+    if found == 0 then
+        print(PREFIX .. "nothing in your bags is a clear upgrade.")
+    end
+end
+
+-- /rgear check: durability, missing enchants and empty sockets, slot by slot.
+local function ShowChecks()
+    local found = 0
+    for _, row in ipairs((ns.GetGear())) do
+        local notes = AlertsText({
+            durability = row.durability, missingEnchant = row.missingEnchant, emptySockets = row.emptySockets,
+        })
+        if notes ~= "" then
+            found = found + 1
+            print(string.format("%s%s: %s", PREFIX, row.label, notes))
+        end
+    end
+    if found == 0 then
+        print(PREFIX .. "no worn-out gear, missing enchants or empty sockets.")
+    end
+end
+
 SLASH_RULZEQUIPMENTTRACKER1 = "/rulzgear"
 SLASH_RULZEQUIPMENTTRACKER2 = "/rgear"
 SlashCmdList["RULZEQUIPMENTTRACKER"] = function(input)
@@ -507,12 +613,16 @@ SlashCmdList["RULZEQUIPMENTTRACKER"] = function(input)
         end
         ns.SetMinimapShown(shown)
         print(PREFIX .. (shown and "minimap button shown." or "minimap button hidden."))
+    elseif command == "bags" then
+        ShowBags()
+    elseif command == "check" then
+        ShowChecks()
     elseif command == "reset" then
         ResetPosition()
     elseif command == "config" then
         ns.OpenOptions()
     else
         print(PREFIX .. "/rulzgear or /rgear shows the window. Also: /rgear minimap [show|hide], "
-            .. "/rgear reset (window position), /rgear config, /rgear help")
+            .. "/rgear bags, /rgear check, /rgear reset (window position), /rgear config, /rgear help")
     end
 end
