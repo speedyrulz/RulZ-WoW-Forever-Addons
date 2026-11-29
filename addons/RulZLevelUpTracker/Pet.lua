@@ -27,6 +27,29 @@ local function CanLevel(level)
     return level < UnitLevel("player")
 end
 
+-- Pets are found by name, but two pets can share one. A pet never loses a
+-- level, so a name seen at a lower level than the saved tracker's belongs to
+-- another pet, kept under "Name#2" and so on. Of the trackers that could still
+-- be this pet, the one closest below its level wins. Two same-named pets whose
+-- levels overlap can still be mixed up, as the game gives no stable pet ID.
+local function FindPet(name, level)
+    local pets = ns.db.pets
+    local best, bestLevel
+    local key, count = name, 1
+    while pets[key] do
+        local seen = pets[key].currentLevel.level or 0
+        if seen <= level and (not bestLevel or seen > bestLevel) then
+            best, bestLevel = pets[key], seen
+        end
+        count = count + 1
+        key = name .. "#" .. count
+    end
+    if best then return best end
+    local pet = ns.NewTracker()
+    pets[key] = pet
+    return pet
+end
+
 local function EnterLevel(pet, level)
     if pet.currentLevel.level ~= level then
         pet.currentLevel = ns.NewCounter()
@@ -51,11 +74,7 @@ function ns.UpdatePet(elapsed)
         return
     end
 
-    local pet = ns.db.pets[name]
-    if not pet then
-        pet = ns.NewTracker()
-        ns.db.pets[name] = pet
-    end
+    local pet = FindPet(name, level)
     if pet == active then
         TrackGain(pet, cur, level)
     end
