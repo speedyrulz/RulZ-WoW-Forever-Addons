@@ -5,6 +5,7 @@ import logo from './assets/logo.png'
 import mark from './assets/mark.png'
 import { AddonCard } from './components/AddonCard'
 import { FolderPanel } from './components/FolderPanel'
+import { UpdateBar } from './components/UpdateBar'
 
 interface Notice {
   tone: 'ok' | 'error'
@@ -22,6 +23,7 @@ export function App() {
   const [addons, setAddons] = useState<AddonView[]>([])
   const [scanning, setScanning] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [updatingAll, setUpdatingAll] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
 
   const load = async (nextWow: WowState): Promise<void> => {
@@ -57,6 +59,33 @@ export function App() {
     setBusyId(null)
   }
 
+  const updateAll = async (): Promise<void> => {
+    setUpdatingAll(true)
+    setNotice(null)
+    try {
+      const result = await api.updateAll()
+      setAddons(result.addons)
+      const names = (ids: string[]): string =>
+        ids.map((id) => result.addons.find((addon) => addon.id === id)?.name ?? id).join(', ')
+      if (result.failed.length > 0) {
+        const reasons = result.failed.map((failure) => `${names([failure.id])}: ${failure.message}`).join(' ')
+        const done = result.updated.length > 0 ? `Updated ${names(result.updated)}. ` : ''
+        setNotice({ tone: 'error', text: `${done}Couldn't update ${reasons}` })
+      } else {
+        setNotice({
+          tone: 'ok',
+          text: `Updated ${names(result.updated)}. If WoW is open, close it and start it again to load the changes.`
+        })
+      }
+    } catch (error) {
+      setNotice({ tone: 'error', text: errorText(error) })
+    }
+    setUpdatingAll(false)
+  }
+
+  const reportFailure = (error: unknown): void => setNotice({ tone: 'error', text: errorText(error) })
+  const outdated = addons.filter((addon) => addon.status === 'update-available').length
+
   return (
     <div className="flex h-full flex-col">
       <header className="drag flex h-12 shrink-0 items-center gap-2.5 border-b border-border bg-bg pr-[150px] pl-4">
@@ -85,10 +114,24 @@ export function App() {
             onChange={() => void api.chooseFolder().then(applyChoice)}
             onScan={() => void scan()}
             onSelect={(dir) => void api.selectFolder(dir).then(applyChoice)}
-            onOpen={() =>
-              void api.openAddonsFolder().catch((error: unknown) => setNotice({ tone: 'error', text: errorText(error) }))
+            onOpen={() => void api.openAddonsFolder().catch(reportFailure)}
+            onOpenSettings={() => void api.openSettingsFolder().catch(reportFailure)}
+            onLaunch={() =>
+              void api
+                .launchGame()
+                .then(() => setNotice({ tone: 'ok', text: 'Starting World of Warcraft: Forever…' }))
+                .catch(reportFailure)
             }
           />
+
+          {outdated > 0 && (
+            <UpdateBar
+              count={outdated}
+              busy={updatingAll}
+              disabled={!wow?.dir || scanning || busyId !== null}
+              onUpdateAll={() => void updateAll()}
+            />
+          )}
 
           {notice && (
             <p
@@ -113,7 +156,7 @@ export function App() {
               key={addon.id}
               addon={addon}
               busy={busyId === addon.id}
-              canInstall={!!wow?.dir && !scanning}
+              canInstall={!!wow?.dir && !scanning && !updatingAll}
               onInstall={() =>
                 void runAddonAction(
                   addon.id,

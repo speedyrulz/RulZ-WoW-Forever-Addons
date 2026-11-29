@@ -1,4 +1,4 @@
-import { CheckCircle2, FolderOpen, FolderSearch, Loader2, RefreshCw, TriangleAlert } from 'lucide-react'
+import { CheckCircle2, FolderCog, FolderOpen, FolderSearch, Loader2, Play, RefreshCw, TriangleAlert } from 'lucide-react'
 import type { WowState } from '@shared/types'
 import { Badge, Button } from './ui'
 
@@ -8,7 +8,9 @@ export function FolderPanel({
   onChange,
   onScan,
   onSelect,
-  onOpen
+  onOpen,
+  onOpenSettings,
+  onLaunch
 }: {
   wow: WowState | null
   scanning: boolean
@@ -16,6 +18,8 @@ export function FolderPanel({
   onScan: () => void
   onSelect: (dir: string) => void
   onOpen: () => void
+  onOpenSettings: () => void
+  onLaunch: () => void
 }) {
   const searching = wow === null || scanning
   const others = wow && wow.found.length > 1
@@ -67,6 +71,12 @@ export function FolderPanel({
         </Button>
         <Button onClick={onOpen} disabled={searching || !wow?.dir}>
           <FolderOpen className="size-4" /> Open AddOns folder
+        </Button>
+        <Button onClick={onOpenSettings} disabled={searching || !wow?.dir}>
+          <FolderCog className="size-4" /> Open saved settings
+        </Button>
+        <Button variant="primary" onClick={onLaunch} disabled={searching || !wow?.dir}>
+          <Play className="size-4" /> Launch WoW
         </Button>
       </div>
     </section>

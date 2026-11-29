@@ -1,6 +1,6 @@
 import { access, cp, mkdir, readFile, rename, rm } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { AddonStatus, AddonView, CatalogEntry } from '@shared/types'
+import type { AddonStatus, AddonView, CatalogEntry, UpdateOutcome } from '@shared/types'
 
 export interface AddonPaths {
   /** Holds one folder per addon, exactly as it goes into the game. */
@@ -11,6 +11,11 @@ export interface AddonPaths {
 
 export function addonsFolder(wowDir: string): string {
   return join(wowDir, 'Interface', 'AddOns')
+}
+
+/** Where the game keeps every addon's saved settings. */
+export function settingsFolder(wowDir: string): string {
+  return join(wowDir, 'WTF')
 }
 
 function versionInToc(toc: string): string | null {
@@ -144,4 +149,31 @@ export async function uninstallAddon(
   } catch (error) {
     throw friendlyError(error)
   }
+}
+
+/** `open` returns an error message, or an empty string on success, like Electron's shell.openPath. */
+export async function openSettingsFolder(wowDir: string, open: (path: string) => Promise<string>): Promise<void> {
+  const folder = settingsFolder(wowDir)
+  try {
+    await access(folder)
+  } catch {
+    throw new Error('There are no saved settings yet. Start WoW once and the folder will appear.')
+  }
+  const error = await open(folder)
+  if (error) throw new Error(error)
+}
+
+/** Installs every addon that has a newer version. One failing doesn't stop the rest. */
+export async function updateAllAddons(paths: AddonPaths, wowDir: string): Promise<UpdateOutcome> {
+  const outdated = (await listAddons(paths, wowDir)).filter((addon) => addon.status === 'update-available')
+  const outcome: UpdateOutcome = { updated: [], failed: [] }
+  for (const addon of outdated) {
+    try {
+      await installAddon(paths, wowDir, addon.id)
+      outcome.updated.push(addon.id)
+    } catch (error) {
+      outcome.failed.push({ id: addon.id, message: error instanceof Error ? error.message : String(error) })
+    }
+  }
+  return outcome
 }
