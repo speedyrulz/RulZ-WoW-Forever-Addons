@@ -29,15 +29,17 @@
     "when": "every-ship",
     "url": "https://github.com/speedyrulz/RulZ-WoW-Forever-Addons.wiki.git",
     "branch": "master",
-    "clone": "scratchpad",
+    "clone": "none",
+    "folder": "wiki",
+    "sync": ".github/workflows/wiki-sync.yml",
     "public": true,
     "pages": [
       { "paths": ["addons/**", "catalog/**"], "pages": ["Home.md", "_Sidebar.md"] },
       { "paths": ["src/**", "package.json", "electron-builder.yml", ".github/**"], "pages": ["Developer-Guide.md"] }
     ],
     "review": ["Home.md", "_Sidebar.md", "Developer-Guide.md"],
-    "order": "after-release",
-    "rules": "Change the pages the update affects: features, commands, buttons, the version examples in Developer-Guide.md; a new addon goes on Home.md and _Sidebar.md. Check that the live pages load after pushing."
+    "order": "with-change",
+    "rules": "Edit the pages in wiki/ in this repository, in the same change; wiki-sync.yml copies wiki/ to the GitHub wiki when it changes on main and overwrites edits made on the wiki itself. Never clone or push the .wiki.git repository. Change the pages the update affects: features, commands, buttons, the version examples in Developer-Guide.md; a new addon goes on Home.md and _Sidebar.md. Check that the live pages load after pushing."
   },
   "pulls": { "mainCheckout": true },
   "extraSteps": [],
