@@ -14,6 +14,8 @@ on:
       - 'tests/**'
       - '.luacheckrc'
       - '.github/workflows/ci.yml'
+      - '.github/workflows/wiki-sync.yml'
+      - 'wiki/**'
       - '.github/scripts/**'
 
 permissions:
